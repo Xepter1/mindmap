@@ -51,7 +51,7 @@ const col = v => (typeof v === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(v) ? v : u
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 const KNOWN = new Set(['id', 'type', 'z', 'parent', 'order', 'text', 'x', 'y', 'dx', 'dy', 'side', 'color', 'collapsed',
-  'a', 'b', 'label', 'arrow', 'style', 'dash', 'w', 'h', 'shape', 'size', 'pts', 'width', 'note', 'src']);
+  'a', 'b', 'label', 'arrow', 'style', 'dash', 'branch', 'w', 'h', 'shape', 'size', 'pts', 'width', 'note', 'src']);
 
 /** Normalise one item of a known type. Unknown fields are carried over unchanged. */
 export function sanitizeItem(n) {
@@ -74,6 +74,9 @@ export function sanitizeItem(n) {
     if (n.style === 'straight') o.style = 'straight';
     if (n.dash) o.dash = true;
     if (col(n.color)) o.color = col(n.color);
+    // since 1.4.0: a Zusatz-Ast. Topic b also hangs under a second parent a; the app draws it like a
+    // branch of a. Older versions show it as a plain line without arrow.
+    if (n.branch) o.branch = true;
   } else if (n.type === 'image') { // since 1.3.0
     o.x = num(n.x); o.y = num(n.y);
     o.w = Math.max(1, num(n.w, 240)); o.h = Math.max(1, num(n.h, 180));

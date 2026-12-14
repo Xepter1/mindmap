@@ -2,6 +2,19 @@
 
 Versionsnummern folgen dem Schema `Major.Minor.Patch`. Ändert sich das Datenformat, steht es hier dabei.
 
+## 1.4.0 – 2026-12-14
+
+Datenformat bleibt 1. Ein Zusatz-Ast ist eine Verbindung (`link`) mit dem neuen optionalen Feld `branch: true`: `a` ist das zweite Oberthema, `b` das Thema. Ältere Versionen zeigen ihn als einfache Linie ohne Pfeil.
+
+- Zweites Oberthema: Ein Thema kann zusätzlich unter einem zweiten Oberthema hängen, etwa „Roadmapping“ unter „Produktstrategie“ und unter „Produktinnovation“. Ein Zusatz-Ast in der Farbe des zweiten Oberthemas verbindet die beiden.
+- Anlegen: das Thema mit gedrückter `⌥`-Taste (Windows: `Alt`) auf das zweite Oberthema ziehen. Ohne Tastatur geht es über den Knopf „Zweites Oberthema“ über dem Thema und einen Tipp auf das Oberthema.
+- Platz, Zuklappen und Löschen richten sich nach dem ersten Oberthema. Klappst du das zweite Oberthema zu, verschwindet nur der Zusatz-Ast. Schiebst du das Thema zwischen die beiden Gruppen, werden beide Äste kurz.
+- Wird das erste Oberthema gelöscht, wandert das Thema samt seinen Unterthemen unter das zweite, statt mit gelöscht zu werden.
+- Ziehst du das Thema auf sein zweites Oberthema, tauschen die beiden die Rollen: Das Thema hängt dann dort, und das bisherige Oberthema bekommt den Zusatz-Ast. Dasselbe macht der Knopf „Zum Hauptast machen“ am ausgewählten Zusatz-Ast.
+- Entfernen: den Zusatz-Ast anklicken und `Entf` drücken.
+- Das Notizfeld zeigt neben dem Pfad „auch unter …“. Ein Klick darauf springt zum zweiten Oberthema.
+- Der PNG-Export zeichnet Zusatz-Äste mit.
+
 ## 1.3.0 – 2026-11-24
 
 Datenformat bleibt 1. Neu sind der Elementtyp `image` und Bilder in Notizen (eine Zeile `![Bild](bild:…)`). Die Bilddateien liegen im Datenordner unter `images/`. Ältere Versionen behalten Bilder unverändert, zeigen sie aber nicht an.

@@ -4,6 +4,7 @@ Mindmaps und Whiteboards im Browser, gehostet auf deinem eigenen Server (Raspber
 
 - Mindmaps per Tastatur: `Tab` für ein Unterthema, `Enter` für ein Thema auf derselben Ebene, Pfeiltasten zum Navigieren
 - Notizen zu jedem Thema in einer Seitenleiste, zum Beispiel für Abläufe oder Lernstoff (Doppelklick aufs Thema)
+- Themen mit zwei Oberthemen: mit `⌥` auf ein zweites Oberthema ziehen, ein Zusatz-Ast verbindet beide
 - Bilder auf der Fläche und in den Notizen: einfügen (⌘V), hineinziehen oder mit dem Bild-Knopf auswählen
 - Haftnotizen, Text, Formen, Pfeile mit Beschriftung, Stift
 - Mehrere Boards, Export als PNG oder JSON, komplette Sicherung mit einem Klick
@@ -128,7 +129,7 @@ Updates: `./deploy/update.sh` (holt den neuesten Stand per `git pull` und baut n
 
 ```bash
 npm run dev    # Server mit automatischem Neustart auf http://localhost:8090
-npm test       # Tests (Speichern, Migration, Backup, Login, Live-Sync, Bilder)
+npm test       # Tests (Speichern, Migration, Backup, Login, Live-Sync, Bilder, Zusatz-Äste)
 ```
 
 ```

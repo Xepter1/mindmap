@@ -6,7 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../server/app.js';
-import { FORMAT, LIMITS, noteImageLine } from '../public/shared/model.js';
+import { FORMAT, LIMITS, noteImageLine, remapItems } from '../public/shared/model.js';
 
 const quiet = { info() {}, error() {}, warn() {}, log() {} };
 
@@ -210,6 +210,45 @@ test('notes on mindmap topics (since 1.2.0) are stored, blank ones dropped', asy
   assert.equal(b.data.items.l.note.length, LIMITS.noteLength);
   assert.equal('note' in b.data.items.r, false);
   await s.app.close();
+});
+
+test('second parents (Zusatz-Ast, since 1.4.0) are stored as links with branch: true', async () => {
+  const dir = await tmp();
+  let s = await start(dir);
+  const { data } = await s.call('POST', '/api/boards', { name: 'Zusatz-Ast' });
+  await s.call('POST', `/api/boards/${data.id}/changes`, { changes: [
+    { id: 'r', data: { type: 'node', parent: null, order: 1, text: 'Produkt', x: 0, y: 0 } },
+    { id: 's', data: { type: 'node', parent: 'r', order: 1, text: 'Produktstrategie' } },
+    { id: 'i', data: { type: 'node', parent: 'r', order: 2, text: 'Produktinnovation' } },
+    { id: 'm', data: { type: 'node', parent: 's', order: 1, text: 'Roadmapping' } },
+    { id: 'x', data: { type: 'link', a: { id: 'i' }, b: { id: 'm' }, arrow: 'none', label: '', branch: true } },
+    { id: 'y', data: { type: 'link', a: { id: 'i' }, b: { id: 's' }, branch: 'ja' } },
+    { id: 'z', data: { type: 'link', a: { id: 'i' }, b: { id: 's' }, branch: false } },
+  ] });
+  await s.app.close();
+  s = await start(dir);
+  const { items } = (await s.call('GET', `/api/boards/${data.id}`)).data;
+  assert.equal(items.x.branch, true);
+  assert.deepEqual([items.x.a, items.x.b, items.x.arrow], [{ id: 'i' }, { id: 'm' }, 'none']);
+  assert.equal(items.y.branch, true, 'any truthy value is stored as true');
+  assert.equal('branch' in items.z, false, 'plain links stay plain');
+  await s.app.close();
+});
+
+test('copies and imports keep a Zusatz-Ast wired to the copied topics', () => {
+  const out = remapItems([
+    { id: 'r', type: 'node', parent: null, order: 1, text: 'Produkt', x: 0, y: 0 },
+    { id: 'i', type: 'node', parent: 'r', order: 1, text: 'Produktinnovation' },
+    { id: 'm', type: 'node', parent: 'r', order: 2, text: 'Roadmapping' },
+    { id: 'x', type: 'link', a: { id: 'i' }, b: { id: 'm' }, arrow: 'none', branch: true },
+    { id: 'gone', type: 'link', a: { id: 'elsewhere' }, b: { id: 'm' }, arrow: 'none', branch: true },
+  ]);
+  const idOf = Object.fromEntries(out.filter(n => n.type === 'node').map(n => [n.text, n.id]));
+  const links = out.filter(n => n.type === 'link');
+  assert.equal(links.length, 1, 'a Zusatz-Ast to a topic outside the copy is left out');
+  assert.equal(links[0].branch, true);
+  assert.deepEqual([links[0].a.id, links[0].b.id], [idOf.Produktinnovation, idOf.Roadmapping]);
+  assert.notEqual(links[0].id, 'x');
 });
 
 test('pictures (since 1.3.0): upload, download and checks', async () => {

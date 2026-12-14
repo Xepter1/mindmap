@@ -238,6 +238,31 @@ function newItem(type, props) {
   S.items[o.id] = o; return o;
 }
 
+/* ---- Zusatz-Äste (since 1.4.0): a topic that also hangs under a second parent ---- */
+// Stored as a link with branch: true from the second parent (a) to the topic (b). Place, folding and
+// deleting follow the first parent; the Zusatz-Ast is only drawn, like a branch of the second parent.
+function isExtra(l) {
+  return !!(l && l.type === 'link' && l.branch && l.a && l.b && l.a.id && l.b.id && l.a.id !== l.b.id
+    && isNode(S.items[l.a.id]) && isNode(S.items[l.b.id]));
+}
+/** The Zusatz-Äste that end at topic id. */
+function extrasOf(id) {
+  const out = [];
+  for (const k in S.items) { const l = S.items[k]; if (!k.startsWith('__') && isExtra(l) && l.b.id === id) out.push(l); }
+  return out;
+}
+const quoted = n => `„${shortText(n && n.text) || 'Thema'}“`;
+/** Why topic cid cannot also hang under pid, or '' if it can. */
+function extraProblem(cid, pid) {
+  const c = S.items[cid], p = S.items[pid];
+  if (!isNode(c) || !isNode(p) || cid === pid) return 'Wähle ein anderes Thema als zweites Oberthema.';
+  if (isRootNode(c)) return 'Ein Hauptthema bekommt kein zweites Oberthema.';
+  if (c.parent === pid) return `Hängt schon unter ${quoted(p)}.`;
+  if (isAncestor(cid, pid)) return `${quoted(p)} liegt unter diesem Thema.`;
+  if (extrasOf(cid).some(l => l.a.id === pid)) return `Hängt schon zusätzlich unter ${quoted(p)}.`;
+  return '';
+}
+
 /* ================= mindmap tree pass ================= */
 const M = {};   // id -> {depth, color, dir, hidden, root, kids:[...]}
 function computeTree() {
@@ -361,6 +386,7 @@ function arrowPath(tip, from, w) {
   return `M${r1(tip.x)} ${r1(tip.y)} L${r1(bx + px)} ${r1(by + py)} L${r1(bx - px)} ${r1(by - py)} Z`;
 }
 function linkBox(l) {
+  if (isExtra(l)) { const x = extraWire(l); return x ? x.box : null; }
   const g = linkGeom(l); if (!g) return null;
   const xs = [g.A.x, g.B.x, g.mid.x], ys = [g.A.y, g.B.y, g.mid.y];
   const x = Math.min(...xs), y = Math.min(...ys);
@@ -371,6 +397,27 @@ function branchPath(pr, cr, dir) {
   const ex = dir > 0 ? cr.x : cr.x + cr.w, ey = cr.y + cr.h / 2;
   const mx = (sx + ex) / 2;
   return `M${r1(sx)} ${r1(sy)} C${r1(mx)} ${r1(sy)} ${r1(mx)} ${r1(ey)} ${r1(ex)} ${r1(ey)}`;
+}
+/** A Zusatz-Ast: like a branch when the topic sits beside its second parent, from top or bottom when they are stacked. */
+function extraPath(pr, cr) {
+  let sx, sy, ex, ey, d;
+  const right = cr.x >= pr.x + pr.w + 6, left = cr.x + cr.w <= pr.x - 6;
+  if (right || left) {
+    sx = right ? pr.x + pr.w : pr.x; sy = pr.y + pr.h / 2; ex = right ? cr.x : cr.x + cr.w; ey = cr.y + cr.h / 2;
+    d = branchPath(pr, cr, right ? 1 : -1);
+  } else {
+    const down = cr.y + cr.h / 2 > pr.y + pr.h / 2;
+    sx = pr.x + pr.w / 2; sy = down ? pr.y + pr.h : pr.y; ex = cr.x + cr.w / 2; ey = down ? cr.y : cr.y + cr.h;
+    const my = (sy + ey) / 2;
+    d = `M${r1(sx)} ${r1(sy)} C${r1(sx)} ${r1(my)} ${r1(ex)} ${r1(my)} ${r1(ex)} ${r1(ey)}`;
+  }
+  return { d, box: { x: Math.min(sx, ex), y: Math.min(sy, ey), w: Math.abs(ex - sx), h: Math.abs(ey - sy) } };
+}
+/** Path, colour and width of a Zusatz-Ast, or null while one of its ends is folded away. */
+function extraWire(l) {
+  const a = l.a.id, b = l.b.id, pr = L[a], cr = L[b], ma = M[a];
+  if (!pr || !cr || !ma || ma.hidden || (M[b] && M[b].hidden) || S.items[a].collapsed) return null;
+  return Object.assign(extraPath(pr, cr), { c: ma.color || null, w: ma.depth ? 2 : 3 });
 }
 function strokePath(pts) {
   if (pts.length < 4) return '';
@@ -392,6 +439,7 @@ function shapeSvg(kind, w, h) {
 /* ================= rendering ================= */
 const els = {};
 let rafId = 0, dragView = null, gesture = null, dropHint = null, marquee = null;
+let picking = null;      // {id, target} while the second parent for topic id is chosen ("Zweites Oberthema")
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const w2s = (x, y) => ({ x: x * S.cam.z + S.cam.x, y: y * S.cam.z + S.cam.y });
 const s2w = (x, y) => ({ x: (x - S.cam.x) / S.cam.z, y: (y - S.cam.y) / S.cam.z });
@@ -535,6 +583,14 @@ function drawWires() {
   }
   for (const id in S.items) {
     const l = S.items[id]; if (l.type !== 'link') continue;
+    if (isExtra(l)) { // a Zusatz-Ast: looks like a branch of the second parent
+      const x = extraWire(l); if (!x) continue;
+      const pre = id === '__tmp';
+      if (S.sel.has(id)) h += `<path d="${x.d}" stroke="var(--accent)" stroke-width="${x.w + 6}" opacity=".28" fill="none" stroke-linecap="round"/>`;
+      h += `<path d="${x.d}" stroke="${x.c || 'var(--link)'}" stroke-width="${x.w}" fill="none" stroke-linecap="round"${pre ? ' stroke-dasharray="4 6" opacity=".75"' : ''}/>`;
+      if (!pre) h += `<path class="hit" data-id="${id}" d="${x.d}" stroke-width="16"/>`;
+      continue;
+    }
     const g = linkGeom(l); if (!g) continue;
     const col = l.color || 'var(--link)', w = l.width || 2;
     if (S.sel.has(id)) h += `<path d="${g.d}" stroke="var(--accent)" stroke-width="${w + 6}" opacity=".28" fill="none" stroke-linecap="round"/>`;
@@ -571,7 +627,7 @@ function drawOverlay() {
   const busy = gesture && gesture.kind !== 'none';
   if (single && !S.readOnly && !busy && S.editing !== single.id) {
     if (single.type === 'link') {
-      const g = linkGeom(single);
+      const g = !isExtra(single) && linkGeom(single); // a Zusatz-Ast has no loose ends to drag
       if (g) { const a = w2s(g.A.x, g.A.y), b = w2s(g.B.x, g.B.y); h += handle(a.x, a.y, 'h-end', 'end-a', 'Endpunkt verschieben') + handle(b.x, b.y, 'h-end', 'end-b', 'Endpunkt verschieben'); }
     } else if (L[single.id] && !(M[single.id] && M[single.id].hidden)) {
       const r = L[single.id], p = w2s(r.x, r.y), W = r.w * z, H = r.h * z, cx = p.x + W / 2, cy = p.y + H / 2;
@@ -597,17 +653,32 @@ function drawOverlay() {
     h += box(p.x, y, r.w * z, 3, 'drop-line');
   }
   if (gesture && gesture.kind === 'nodedrag' && gesture.moved && dropHint && gesture.lx != null) {
-    const t = dropHint.target && S.items[dropHint.target];
-    const msg = dropHint.mode === 'offset' ? 'Loslassen: hier platzieren · mit ⇧ als eigene Mindmap lösen'
+    const t = dropHint.target && S.items[dropHint.target], n = S.items[gesture.id];
+    let msg = dropHint.mode === 'offset' ? 'Loslassen: hier platzieren · mit ⇧ als eigene Mindmap lösen'
       : dropHint.mode === 'free' ? 'Loslassen: als eigene Mindmap lösen'
       : dropHint.mode === 'child' ? `Wird Unterthema von „${((t && t.text) || 'Thema').slice(0, 28)}“` : 'Hier einsortieren';
+    // onto its second parent: the two parents swap roles, so the topic stays under both
+    const np = !t ? null : dropHint.mode === 'child' ? t.id : t.parent;
+    if (np && n && np !== n.parent && isNode(S.items[n.parent]) && extrasOf(n.id).some(l => l.a.id === np)) msg += ` · bleibt auch unter ${quoted(S.items[n.parent])}`;
     h += `<div class="ov drag-hint" style="left:${r1(gesture.lx + 16)}px;top:${r1(gesture.ly + 20)}px">${esc(msg)}</div>`;
+  }
+  if (gesture && gesture.kind === 'extra' && gesture.moved) {
+    const t = gesture.target && S.items[gesture.target], why = t ? extraProblem(gesture.id, t.id) : '';
+    if (t && !why && L[t.id]) { const r = L[t.id], p = w2s(r.x, r.y); h += box(p.x - 4, p.y - 4, r.w * z + 8, r.h * z + 8, 'sel-box'); }
+    const msg = !t ? 'Auf das zweite Oberthema ziehen' : why || `Zusätzlich unter ${quoted(t)}`;
+    h += `<div class="ov drag-hint" style="left:${r1(gesture.lx + 16)}px;top:${r1(gesture.ly + 20)}px">${esc(msg)}</div>`;
+  }
+  if (picking && picking.target && !gesture && L[picking.target]) {
+    const r = L[picking.target], p = w2s(r.x, r.y);
+    h += box(p.x - 4, p.y - 4, r.w * z + 8, r.h * z + 8, 'sel-box');
   }
   if (gesture && gesture.kind === 'link' && gesture.target && L[gesture.target]) {
     const r = L[gesture.target], p = w2s(r.x, r.y);
     h += box(p.x - 4, p.y - 4, r.w * z + 8, r.h * z + 8, 'sel-box');
   }
   overlay.innerHTML = h;
+  const hint = overlay.querySelector('.drag-hint'); // keep a long hint on the screen
+  if (hint) { const over = hint.offsetLeft + hint.offsetWidth - (innerWidth - 8); if (over > 0) hint.style.left = Math.max(8, hint.offsetLeft - over) + 'px'; }
 }
 function applyCam() {
   const { x, y, z } = S.cam;
@@ -625,7 +696,7 @@ function saveCamSoon() { clearTimeout(camTimer); camTimer = setTimeout(() => { i
 function select(ids) { S.sel = new Set(ids); render(); }
 function setTool(t) {
   if (S.readOnly && !['select', 'hand'].includes(t)) return;
-  S.tool = t; finishEdit();
+  endPick(); S.tool = t; finishEdit();
   document.querySelectorAll('.tool').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   stage.className = 'tool-' + t + (spaceDown ? ' panning' : '');
   closeFlyout();
@@ -648,6 +719,54 @@ function freeBranchColor(sibs) {
   const used = new Set(sibs.map(s => s.color));
   return BRANCH.find(c => !used.has(c)) || BRANCH[sibs.length % BRANCH.length];
 }
+/** Hang topic n under pid: at the end, or at the given order. Side and colour follow the new place. */
+function attach(n, pid, order, side) {
+  const p = S.items[pid], ks = kidsOf(pid).filter(k => k.id !== n.id);
+  n.parent = pid;
+  n.order = order != null ? order : ks.length ? ks[ks.length - 1].order + 1 : 1;
+  delete n.x; delete n.y; delete n.dx; delete n.dy;
+  if (isRootNode(p)) {
+    const r = ks.filter(k => k.side !== 'l').length;
+    n.side = side || (r <= ks.length - r ? 'r' : 'l');
+    if (!n.color) n.color = freeBranchColor(ks);
+  } else { delete n.side; delete n.color; }
+}
+function addExtra(cid, pid) {
+  const why = extraProblem(cid, pid);
+  if (why) { toast(why); return false; }
+  const p = S.items[pid];
+  if (p.collapsed) delete p.collapsed; // or the new Zusatz-Ast would be folded away at once
+  newItem('link', { a: { id: pid }, b: { id: cid }, arrow: 'none', label: '', branch: true });
+  S.sel = new Set([cid]); commit(); render();
+  return true;
+}
+/**
+ * Keep the Zusatz-Äste sensible after topics moved. If topic n went from parent `from` to the second
+ * parent of one of its Zusatz-Äste, the two swap roles, so n stays under both. Zusatz-Äste that now
+ * double the first parent, run in a circle or end at a Hauptthema are removed.
+ */
+function tidyExtras(n, from) {
+  const seen = new Set();
+  for (const k of Object.keys(S.items)) {
+    const l = S.items[k]; if (k.startsWith('__') || !isExtra(l)) continue;
+    const c = S.items[l.b.id];
+    if (n && c === n && l.a.id === c.parent && from && from !== c.parent && isNode(S.items[from])
+        && !extrasOf(c.id).some(o => o.a.id === from)) l.a = { id: from };
+    const key = l.a.id + '>' + c.id;
+    if (isRootNode(c) || l.a.id === c.parent || isAncestor(c.id, l.a.id) || seen.has(key)) delete S.items[k];
+    else seen.add(key);
+  }
+}
+/** Make a Zusatz-Ast the first branch: the topic moves to that parent, its old parent gets the Zusatz-Ast. */
+function swapExtra(l) {
+  if (!isExtra(l)) return;
+  const n = S.items[l.b.id], from = n.parent;
+  attach(n, l.a.id);
+  if (isNode(S.items[from])) l.a = { id: from }; else delete S.items[l.id];
+  tidyExtras(null, null);
+  S.sel = new Set([S.items[l.id] ? l.id : n.id]); commit(); render();
+  requestAnimationFrame(() => ensureVisible(n.id, true));
+}
 function addSibling(id) {
   const n = S.items[id]; if (!isNode(n) || S.readOnly) return;
   if (isRootNode(n)) return addChild(id);
@@ -658,10 +777,36 @@ function addSibling(id) {
   S.sel = new Set([s.id]); startEdit(s.id, { isNew: true });
 }
 function deleteIds(ids) {
-  const all = new Set();
-  for (const id of ids) { const n = S.items[id]; if (!n) continue; if (n.type === 'node') subtreeIds(id).forEach(x => all.add(x)); else all.add(id); }
+  const chosen = new Set(ids);
+  const collect = () => {
+    const all = new Set();
+    for (const id of chosen) { const n = S.items[id]; if (!n) continue; if (n.type === 'node') subtreeIds(id).forEach(x => all.add(x)); else all.add(id); }
+    return all;
+  };
+  let all = collect();
+  // A topic with a Zusatz-Ast does not go down with its first parent: it moves to its second parent,
+  // together with its own subtopics. Topics that were chosen themselves are deleted as usual.
+  const byTopic = {}, moved = [];
+  for (const k in S.items) { const l = S.items[k]; if (!k.startsWith('__') && isExtra(l)) (byTopic[l.b.id] || (byTopic[l.b.id] = [])).push(l); }
+  for (let guard = 0; guard < 500; guard++) {
+    let hit = null;
+    for (const id of all) {
+      if (chosen.has(id) || !byTopic[id]) continue;
+      hit = byTopic[id].find(l => S.items[l.id] === l && !all.has(l.a.id) && isNode(S.items[l.a.id]));
+      if (hit) break;
+    }
+    if (!hit) break;
+    const n = S.items[hit.b.id];
+    delete S.items[hit.id]; attach(n, hit.a.id); moved.push(n);
+    all = collect();
+  }
   for (const l of linksOf([...all])) all.add(l);
   for (const id of all) delete S.items[id];
+  if (moved.length) {
+    tidyExtras(null, null);
+    toast(moved.length === 1 ? `${quoted(moved[0])} hängt jetzt unter ${quoted(S.items[moved[0].parent])}.`
+      : `${moved.length} Themen hängen jetzt unter ihrem zweiten Oberthema.`, 4000);
+  }
   return all;
 }
 function deleteSelection() {
@@ -785,6 +930,7 @@ function copyData() {
   const items = [];
   for (const id of set) {
     const n = clone(S.items[id]); if (!n || id.startsWith('__')) continue;
+    if (n.type === 'link' && n.branch && !(n.a && n.b && set.has(n.a.id) && set.has(n.b.id))) continue; // a Zusatz-Ast only travels with both its topics
     if (n.type === 'node' && (!n.parent || !set.has(n.parent))) {
       const r = L[id]; if (r) { n.x = r1(r.x); n.y = r1(r.y); }
       if (!n.color && M[id] && M[id].color) n.color = M[id].color;
@@ -926,6 +1072,11 @@ stage.addEventListener('pointerdown', e => {
   if (e.button !== 0) return;
   const sx = e.clientX, sy = e.clientY, pt = s2w(sx, sy);
   const hEl = e.target.closest('[data-h]'), tog = e.target.closest('[data-toggle]'), itEl = e.target.closest('[data-id]');
+  if (picking) { // "Zweites Oberthema": the next topic tapped becomes the second parent
+    const id = !hEl && !tog && itEl && itEl.dataset.id;
+    if (id && isNode(S.items[id])) { e.preventDefault(); const c = picking.id; endPick(); addExtra(c, id); return; }
+    if (e.pointerType !== 'touch' || hEl || tog || itEl) endPick(); // a finger on the free canvas may just move the view
+  }
   if (tog) { e.preventDefault(); toggleCollapse(tog.dataset.toggle); return; }
   const nb = e.target.closest('[data-note]');
   if (nb && S.items[nb.dataset.note] && S.tool === 'select') {
@@ -947,6 +1098,12 @@ stage.addEventListener('pointerdown', e => {
     if (e.shiftKey && !S.readOnly && n.type === 'node' && !isRootNode(n)) {
       gesture = { kind: 'nodedrag', id, sx, sy, start: pt, moved: false, pid: e.pointerId, toggleOnClick: true, shift: true };
       capture(e); return;
+    }
+    // ⌥ on a topic: drag it onto a second parent to hang it there as well (Zusatz-Ast)
+    if (e.altKey && !S.readOnly && n.type === 'node' && !isRootNode(n)) {
+      S.sel = new Set([id]);
+      gesture = { kind: 'extra', id, sx, sy, lx: sx, ly: sy, target: null, moved: false, pid: e.pointerId };
+      capture(e); render(); return;
     }
     if (e.shiftKey || e.metaKey || e.ctrlKey) { if (S.sel.has(id)) S.sel.delete(id); else S.sel.add(id); render(); return; }
     const wasSel = S.sel.has(id);
@@ -996,6 +1153,11 @@ window.addEventListener('pointermove', e => {
   if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   const g = gesture;
   if (g && g.kind === 'pinch') { updatePinch(); return; }
+  if (picking && !g && e.pointerType !== 'touch') { // show which topic a click would pick
+    const t = hitItem(e.clientX, e.clientY, null, n => n.type === 'node');
+    const ok = t && !extraProblem(picking.id, t) ? t : null;
+    if (ok !== picking.target) { picking.target = ok; drawOverlay(); }
+  }
   if (!g || g.pid !== e.pointerId) return;
   const sx = e.clientX, sy = e.clientY, pt = s2w(sx, sy);
   if (g.kind === 'pan') { S.cam.x = g.cx + (sx - g.sx); S.cam.y = g.cy + (sy - g.sy); applyCam(); }
@@ -1030,6 +1192,13 @@ window.addEventListener('pointermove', e => {
     else if (n.type === 'shape') { n.w = r1(Math.max(40, g.o.w + dx)); n.h = r1(Math.max(30, e.shiftKey ? (g.o.w + dx) * g.o.h / g.o.w : g.o.h + dy)); }
     else if (n.type === 'text') n.w = r1(Math.max(40, g.o.w + dx));
     render();
+  } else if (g.kind === 'extra') {
+    if (!g.moved && Math.hypot(sx - g.sx, sy - g.sy) < 5) return;
+    g.moved = true; g.lx = sx; g.ly = sy;
+    g.target = hitItem(sx, sy, new Set([g.id]), n => n.type === 'node');
+    const ok = g.target && !extraProblem(g.id, g.target);
+    S.items.__tmp = { id: '__tmp', type: 'link', branch: true, a: ok ? { id: g.target } : { x: pt.x, y: pt.y }, b: { id: g.id }, arrow: 'none', dash: true, z: 0 };
+    render();
   } else if (g.kind === 'link') {
     const ex = new Set(['__tmp']); if (g.from.id) ex.add(g.from.id);
     g.target = hitItem(sx, sy, ex, n => n.type !== 'link'); g.lx = sx; g.ly = sy;
@@ -1063,6 +1232,7 @@ function refreshDropHint() {
 function applyDrop(g, shift) {
   const n = S.items[g.id], h = dropHint; if (!n || !h || h.mode === 'none') return;
   if (h.mode === 'offset' || h.mode === 'free') h.mode = shift ? 'free' : 'offset';
+  const from = n.parent;
   if (h.mode === 'offset') {
     if (!dragView) return;
     setOffset(n, (n.dx || 0) + dragView.dx, (n.dy || 0) + dragView.dy);
@@ -1071,24 +1241,16 @@ function applyDrop(g, shift) {
     if (!n.color && M[g.id] && M[g.id].color) n.color = M[g.id].color;
     n.parent = null; delete n.side; delete n.dx; delete n.dy; n.x = r1(r.x); n.y = r1(r.y);
   } else {
-    delete n.dx; delete n.dy;
     const t = S.items[h.target]; if (!t || g.ex.has(t.id)) return;
-    let parent, order;
-    if (h.mode === 'child') {
-      parent = t.id; const ks = kidsOf(parent).filter(k => k.id !== n.id);
-      order = ks.length ? ks[ks.length - 1].order + 1 : 1;
-    } else {
+    let parent = t.id, order = null;
+    if (h.mode !== 'child') {
       parent = t.parent; const sibs = kidsOf(parent).filter(k => k.id !== n.id), i = sibs.findIndex(s => s.id === t.id);
       const nb = h.mode === 'before' ? sibs[i - 1] : sibs[i + 1];
       order = nb ? (t.order + nb.order) / 2 : t.order + (h.mode === 'before' ? -1 : 1);
     }
-    const p = S.items[parent];
-    n.parent = parent; n.order = order; delete n.x; delete n.y;
-    if (isRootNode(p)) {
-      n.side = h.mode === 'child' ? h.side : (t.side || 'r');
-      if (!n.color) n.color = freeBranchColor(kidsOf(parent).filter(k => k.id !== n.id));
-    } else { delete n.side; delete n.color; }
+    attach(n, parent, order, h.mode === 'child' ? h.side : (t.side || 'r'));
   }
+  if (h.mode !== 'offset') tidyExtras(n, from);
   S.sel = new Set([g.id]); commit();
 }
 function endGesture(e) {
@@ -1108,6 +1270,7 @@ function endGesture(e) {
   }
   else if (g.kind === 'resize') { if (g.moved) commit(); }
   else if (g.kind === 'end') commit();
+  else if (g.kind === 'extra') { delete S.items.__tmp; if (g.moved && g.target) addExtra(g.id, g.target); }
   else if (g.kind === 'link') {
     delete S.items.__tmp;
     const far = Math.hypot(g.lx - g.sx, g.ly - g.sy) > 10;
@@ -1153,7 +1316,7 @@ const readText = tx => tx.innerText.replace(/\r/g, '').replace(/\n$/, '').slice(
 function startEdit(id, opts = {}) {
   const n = S.items[id];
   if (!n || S.readOnly || id.startsWith('__') || n.type === 'stroke' || n.type === 'image') return;
-  if (n.type === 'link') { editLabel(id); return; }
+  if (n.type === 'link') { if (!isExtra(n)) editLabel(id); return; }
   if (S.editing && S.editing !== id) finishEdit();
   if (M[id] && M[id].hidden) return;
   S.editing = id; S.sel = new Set([id]); editOrig = n.text || ''; editNew = !!opts.isNew;
@@ -1259,6 +1422,7 @@ window.addEventListener('keydown', e => {
   if (k === 'Escape') {
     if (!$('#help').hidden) { $('#help').hidden = true; return; }
     if (closeMenus()) return;
+    if (picking) { endPick(); return; }
     if (gesture) { cancelGesture(); return; }
     if (S.tool !== 'select') { setTool('select'); return; }
     if (notes.open) { closeNotes(); return; }
@@ -1323,6 +1487,22 @@ document.addEventListener('paste', e => {
   else if (clip) pasteData(clip);
 });
 
+/* ================= second parent by button ================= */
+// "Zweites Oberthema" in the toolbar, then a tap on the topic: works without a keyboard (iPad, phone).
+function startPick(id) {
+  const n = S.items[id]; if (!isNode(n) || isRootNode(n) || S.readOnly) return;
+  picking = { id, target: null };
+  $('#pickText').textContent = `Tippe auf das zweite Oberthema für ${quoted(n)}.`;
+  $('#pickbar').hidden = false; stage.classList.add('picking');
+  render();
+}
+function endPick() {
+  if (!picking) return;
+  picking = null; $('#pickbar').hidden = true; stage.classList.remove('picking');
+  render();
+}
+$('#pickCancel').addEventListener('click', () => { endPick(); stage.focus({ preventScroll: true }); });
+
 /* ================= context toolbar ================= */
 const ctx = $('#ctx');
 const IC = {
@@ -1345,6 +1525,8 @@ const IC = {
   diamond: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3.5 20.5 12 12 20.5 3.5 12Z"/></svg>',
   relayout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5v4h4"/></svg>',
   notes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>',
+  extra: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><rect x="15" y="9" width="6" height="6" rx="1.5"/><path d="M7 6c4.5 0 3.5 6 8 6M7 18c4.5 0 3.5-6 8-6"/></svg>',
+  swap: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/></svg>',
 };
 const hasOffsets = ids => ids.some(id => S.items[id] && S.items[id].type === 'node' && subtreeIds(id).some(x => S.items[x] && (S.items[x].dx || S.items[x].dy)));
 const swatch = (c, on, act, title) => `<button class="sw${on ? ' on' : ''}" style="--c:${c}" data-act="${act}" title="${title || ''}" aria-label="${title || 'Farbe'}"></button>`;
@@ -1354,10 +1536,11 @@ function updateCtx() {
   const ids = [...S.sel].filter(id => S.items[id]);
   const show = ids.length && !S.editing && !(gesture && gesture.kind !== 'pinch') && !S.readOnly;
   if (!show) { if (!ctx.hidden) ctx.hidden = true; ctxKey = ''; return; }
-  const items = ids.map(id => S.items[id]), types = new Set(items.map(n => n.type));
-  const one = items.length === 1 ? items[0] : null, t = types.size === 1 ? items[0].type : 'mixed';
+  const kindOf = n => isExtra(n) ? 'extra' : n.type; // a Zusatz-Ast gets its own buttons
+  const items = ids.map(id => S.items[id]), types = new Set(items.map(kindOf));
+  const one = items.length === 1 ? items[0] : null, t = types.size === 1 ? kindOf(items[0]) : 'mixed';
   const moved = t === 'node' && hasOffsets(ids);
-  const key = ids.join(',') + '|' + items.map(n => [n.color, n.shape, n.arrow, n.style, n.dash, n.size, n.collapsed].join(':')).join(';') + (one && M[one.id] ? M[one.id].kids.length + ':' + M[one.id].depth : '') + (moved ? '|moved' : '') + (notes.open ? '|notes' : '');
+  const key = ids.join(',') + '|' + t + '|' + items.map(n => [n.color, n.shape, n.arrow, n.style, n.dash, n.size, n.collapsed].join(':')).join(';') + (one && M[one.id] ? M[one.id].kids.length + ':' + M[one.id].depth : '') + (moved ? '|moved' : '') + (notes.open ? '|notes' : '') + (picking ? '|pick' : '');
   if (key !== ctxKey) {
     ctxKey = key; let h = '';
     if (t === 'node') {
@@ -1366,10 +1549,13 @@ function updateCtx() {
       for (const c of BRANCH) h += swatch(c, cur === c, 'color:' + c);
       if (one) {
         h += '<div class="sep"></div>' + ibtn('child', 'child', 'Unterthema hinzufügen (Tab)');
+        if (!isRootNode(one)) h += ibtn('extra', 'extra', `Zweites Oberthema wählen (oder mit ${isMac ? '⌥' : 'Alt'} ziehen)`, !!picking);
         if (M[one.id] && M[one.id].kids.length) h += ibtn('fold', one.collapsed ? 'unfold' : 'fold', one.collapsed ? 'Aufklappen' : 'Zuklappen');
         h += ibtn('notes', 'notes', notes.open ? 'Notizen schließen' : 'Notizen (Doppelklick)', notes.open);
       }
       if (moved) h += (one ? '' : '<div class="sep"></div>') + ibtn('relayout', 'relayout', 'Anordnung zurücksetzen');
+    } else if (t === 'extra') {
+      if (one) h += ibtn('swap', 'swap', 'Zum Hauptast machen: Das Thema wandert hierher');
     } else if (t === 'image') {
       if (one && one.src) h += ibtn('view', 'view', 'Groß anzeigen (Doppelklick)');
     } else if (t === 'sticky' || t === 'shape') {
@@ -1390,7 +1576,7 @@ function updateCtx() {
         if (one) h += ibtn('label', 'label', 'Beschriftung');
       }
     }
-    if (t !== 'node' && t !== 'link') h += (h ? '<div class="sep"></div>' : '') + ibtn('front', 'front', 'Nach vorne') + ibtn('back', 'back', 'Nach hinten');
+    if (t !== 'node' && t !== 'link' && t !== 'extra') h += (h ? '<div class="sep"></div>' : '') + ibtn('front', 'front', 'Nach vorne') + ibtn('back', 'back', 'Nach hinten');
     h += (h ? '<div class="sep"></div>' : '') + `<button class="btn danger" data-act="delete" title="Löschen (Entf)" aria-label="Löschen">${IC.trash}</button>`;
     ctx.innerHTML = h;
   }
@@ -1415,6 +1601,8 @@ ctx.addEventListener('click', e => {
   else if (act === 'dash') { const on = !items.every(n => n.dash); for (const n of items) { if (on) n.dash = true; else delete n.dash; } }
   else if (act === 'label') { editLabel(ids[0]); return; }
   else if (act === 'child') { addChild(ids[0]); return; }
+  else if (act === 'extra') { if (picking) endPick(); else startPick(ids[0]); return; }
+  else if (act === 'swap') { swapExtra(items[0]); return; }
   else if (act === 'fold') { toggleCollapse(ids[0]); return; }
   else if (act === 'notes') { if (notes.open) closeNotes(); else openNotes(ids[0], { focus: lastPointer !== 'touch' }); return; }
   else if (act === 'relayout') { for (const id of ids) for (const x of subtreeIds(id)) { const n = S.items[x]; if (n) { delete n.dx; delete n.dy; } } }
@@ -1721,14 +1909,16 @@ function syncNotes() {
       || (!notesFlow.contains(focus) && !flowPending() && flowNote() !== joinNote(splitNote(n.note || '')))) {
     buildFlow(n.note || '', !fresh);
   }
-  // the topics above this one; a click on one jumps there
+  // the topics above this one and its second parents; a click on one jumps there
   const chain = [], seen = new Set([id]);
   for (let p = S.items[n.parent]; isNode(p) && !seen.has(p.id); p = S.items[p.parent]) { seen.add(p.id); chain.unshift(p); }
-  const key = chain.map(a => a.id + ':' + (a.text || '')).join('|');
+  const also = extrasOf(id).map(l => S.items[l.a.id]);
+  const key = chain.map(a => a.id + ':' + (a.text || '')).join('|') + '+' + also.map(a => a.id + ':' + (a.text || '')).join('|');
   if (key !== notes.pathKey) {
     notes.pathKey = key;
-    notesPath.innerHTML = chain.map(a => `<button type="button" data-go="${a.id}" title="${esc(a.text || 'Thema')}">${esc(shortText(a.text) || (isRootNode(a) ? 'Hauptthema' : 'Thema'))}</button>`)
-      .join('<span class="gt" aria-hidden="true">›</span>');
+    const go = a => `<button type="button" data-go="${a.id}" title="${esc(a.text || 'Thema')}">${esc(shortText(a.text) || (isRootNode(a) ? 'Hauptthema' : 'Thema'))}</button>`;
+    notesPath.innerHTML = chain.map(go).join('<span class="gt" aria-hidden="true">›</span>')
+      + (also.length ? `<span class="also">${chain.length ? '· ' : ''}auch unter</span>` + also.map(go).join('<span class="gt" aria-hidden="true">,</span>') : '');
   }
   updateNotesFoot();
 }
@@ -2027,6 +2217,7 @@ function onBoards(list) {
   if (!$('#boardsMenu').hidden) buildBoardsMenu();
 }
 function clearCanvas() {
+  endPick();
   for (const id in els) { els[id].remove(); delete els[id]; }
   for (const k in SZ) delete SZ[k];
   S.items = {}; base = {}; foreign = {}; S.sel = new Set(); S.editing = null; gesture = null; dragView = null; dropHint = null; marquee = null;
@@ -2318,9 +2509,14 @@ async function exportPNG() {
     const m = M[id], n = S.items[id]; if (!n || !m.depth || m.hidden || !L[n.parent] || !L[id]) continue;
     c.strokeStyle = m.color; c.lineWidth = m.depth === 1 ? 3 : 2; c.stroke(new Path2D(branchPath(L[n.parent], L[id], m.dir)));
   }
+  for (const id in S.items) { // Zusatz-Äste
+    const l = S.items[id]; if (id.startsWith('__') || !isExtra(l)) continue;
+    const x = extraWire(l); if (!x) continue;
+    c.strokeStyle = x.c || T.link; c.lineWidth = x.w; c.stroke(new Path2D(x.d));
+  }
   const lab = [];
   for (const id in S.items) {
-    const l = S.items[id]; if (l.type !== 'link' || id.startsWith('__')) continue;
+    const l = S.items[id]; if (l.type !== 'link' || id.startsWith('__') || isExtra(l)) continue;
     const g = linkGeom(l); if (!g) continue;
     const col = l.color || T.link, w = l.width || 2;
     c.strokeStyle = col; c.fillStyle = col; c.lineWidth = w; c.setLineDash(l.dash ? [7, 6] : []);
