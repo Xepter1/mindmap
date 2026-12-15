@@ -264,7 +264,7 @@ function extraProblem(cid, pid) {
 }
 
 /* ================= mindmap tree pass ================= */
-const M = {};   // id -> {depth, color, dir, hidden, root, kids:[...]}
+const M = {};   // id -> {depth, color, dir, hidden, root, kids:[...], dim}
 function computeTree() {
   for (const k in M) delete M[k];
   const kidMap = {};
@@ -273,14 +273,15 @@ function computeTree() {
     if (n.parent && isNode(S.items[n.parent])) (kidMap[n.parent] || (kidMap[n.parent] = [])).push(n);
   }
   for (const k in kidMap) kidMap[k].sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
-  const visit = (n, depth, color, dir, hidden, root) => {
+  const visit = (n, depth, color, dir, hidden, root, dim) => {
     if (M[n.id]) return; // cycle guard
     const kids = kidMap[n.id] || [];
-    M[n.id] = { depth, color, dir, hidden, root, kids };
+    const d = !!(dim || n.dim); // greyed out, by itself or through a topic above it
+    M[n.id] = { depth, color, dir, hidden, root, kids, dim: d };
     kids.forEach((c, i) => {
       const cdir = depth === 0 ? (c.side === 'l' ? -1 : 1) : dir;
       const ccol = c.color || (depth === 0 ? BRANCH[i % BRANCH.length] : color);
-      visit(c, depth + 1, ccol, cdir, hidden || !!n.collapsed, root);
+      visit(c, depth + 1, ccol, cdir, hidden || !!n.collapsed, root, d);
     });
   };
   for (const k in S.items) { const n = S.items[k]; if (isRootNode(n)) visit(n, 0, n.color || null, 1, false, n.id); }
@@ -440,13 +441,14 @@ function shapeSvg(kind, w, h) {
 const els = {};
 let rafId = 0, dragView = null, gesture = null, dropHint = null, marquee = null;
 let picking = null;      // {id, target} while the second parent for topic id is chosen ("Zweites Oberthema")
+let dimOff = false;      // the switch in the top bar: greyed-out topics are shown normally for now
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const w2s = (x, y) => ({ x: x * S.cam.z + S.cam.x, y: y * S.cam.z + S.cam.y });
 const s2w = (x, y) => ({ x: (x - S.cam.x) / S.cam.z, y: (y - S.cam.y) / S.cam.z });
 function render() { if (!rafId) rafId = requestAnimationFrame(draw); }
 function draw() {
   rafId = 0;
-  computeTree(); syncItems(); measure(); layoutAll(dragView); placeItems(); drawWires(); drawOverlay(); updateCtx(); syncNotes();
+  computeTree(); syncItems(); measure(); layoutAll(dragView); placeItems(); drawWires(); drawOverlay(); updateCtx(); syncNotes(); updateDimBtn();
 }
 function syncItems() {
   for (const id in els) if (!S.items[id] || S.items[id].type === 'link' || els[id]._type !== S.items[id].type) { els[id].remove(); delete els[id]; }
@@ -481,6 +483,8 @@ function updateEl(el, n) {
     if (d === 0 && n.color) cls += ' custom';
     if (dragView && dragView.ids.includes(n.id)) cls += ' dragging';
     if (dropHint && dropHint.mode === 'child' && dropHint.target === n.id) cls += ' drop-child';
+    if (hasNote(n)) cls += ' has-note';
+    if (m && m.dim && !dimOff) cls += ' dim';
   }
   if (n.type === 'text' && !n.w) cls += ' auto';
   if (n.type === 'image' && n.local) cls += ' uploading';
@@ -497,6 +501,12 @@ function updateEl(el, n) {
       b.className = 'note-badge'; b.dataset.note = n.id; b.title = 'Notizen anzeigen'; b.innerHTML = NOTE_ICON;
       el.appendChild(b); el._nb = b;
     } else if (!has && el._nb) { el._nb.remove(); el._nb = null; }
+    // since 1.5.0: a small Anki badge on topics marked "in Anki"
+    if (n.anki && !el._ab) {
+      const b = document.createElement('span');
+      b.className = 'anki-badge'; b.title = 'In Anki';
+      el.appendChild(b); el._ab = b;
+    } else if (!n.anki && el._ab) { el._ab.remove(); el._ab = null; }
   }
   if (el._tx) {
     if (!editing && el._t !== (n.text || '')) { el._tx.textContent = n.text || ''; el._t = n.text || ''; el._fit = null; }
@@ -579,7 +589,8 @@ function drawWires() {
     if (!n || m.depth === 0 || m.hidden) continue;
     const p = L[n.parent], c = L[id]; if (!p || !c) continue;
     const dragging = dragView && dragView.ids[0] === id && !(dropHint && dropHint.mode === 'offset');
-    h += `<path d="${branchPath(p, c, m.dir)}" stroke="${m.color}" stroke-width="${m.depth === 1 ? 3 : 2}" fill="none" stroke-linecap="round"${dragging ? ' stroke-dasharray="4 6" opacity=".55"' : ''}/>`;
+    const dim = m.dim && !dimOff;
+    h += `<path d="${branchPath(p, c, m.dir)}" stroke="${dim ? 'var(--link)' : m.color}" stroke-width="${m.depth === 1 ? 3 : 2}" fill="none" stroke-linecap="round"${dragging ? ' stroke-dasharray="4 6" opacity=".55"' : dim ? ' opacity=".5"' : ''}/>`;
   }
   for (const id in S.items) {
     const l = S.items[id]; if (l.type !== 'link') continue;
@@ -587,7 +598,8 @@ function drawWires() {
       const x = extraWire(l); if (!x) continue;
       const pre = id === '__tmp';
       if (S.sel.has(id)) h += `<path d="${x.d}" stroke="var(--accent)" stroke-width="${x.w + 6}" opacity=".28" fill="none" stroke-linecap="round"/>`;
-      h += `<path d="${x.d}" stroke="${x.c || 'var(--link)'}" stroke-width="${x.w}" fill="none" stroke-linecap="round"${pre ? ' stroke-dasharray="4 6" opacity=".75"' : ''}/>`;
+      const xdim = !pre && M[l.b.id] && M[l.b.id].dim && !dimOff;
+      h += `<path d="${x.d}" stroke="${xdim ? 'var(--link)' : x.c || 'var(--link)'}" stroke-width="${x.w}" fill="none" stroke-linecap="round"${pre ? ' stroke-dasharray="4 6" opacity=".75"' : xdim ? ' opacity=".5"' : ''}/>`;
       if (!pre) h += `<path class="hit" data-id="${id}" d="${x.d}" stroke-width="16"/>`;
       continue;
     }
@@ -608,7 +620,7 @@ function drawWires() {
     const right = m.depth === 0 ? m.kids.some(k => k.side !== 'l') : m.dir > 0;
     const x = right ? r.x + r.w + 4 : r.x - 22;
     const label = n.collapsed ? String(subtreeIds(id).length - 1) : '−';
-    lab += `<div class="toggle" data-toggle="${id}" title="${n.collapsed ? 'Aufklappen' : 'Zuklappen'}" style="--c:${m.color || 'var(--link)'};left:${r1(x)}px;top:${r1(r.y + r.h / 2 - 9)}px">${label}</div>`;
+    lab += `<div class="toggle" data-toggle="${id}" title="${n.collapsed ? 'Aufklappen' : 'Zuklappen'}" style="--c:${m.color || 'var(--link)'};left:${r1(x)}px;top:${r1(r.y + r.h / 2 - 9)}px${m.dim && !dimOff ? ';opacity:.5' : ''}">${label}</div>`;
   }
   wireG.innerHTML = h; labelsEl.innerHTML = lab;
 }
@@ -1503,6 +1515,25 @@ function endPick() {
 }
 $('#pickCancel').addEventListener('click', () => { endPick(); stage.focus({ preventScroll: true }); });
 
+/* ================= greyed-out topics ================= */
+// Topics marked as less important (dim) are drawn grey, together with their subtopics. The switch in
+// the top bar shows them normally for a while, e.g. for an export; the marks themselves stay.
+function setDimOff(v) { dimOff = !!v; render(); }
+function updateDimBtn() {
+  const b = $('#dimBtn');
+  let any = false;
+  for (const k in S.items) { const n = S.items[k]; if (n.type === 'node' && n.dim) { any = true; break; } }
+  if (b.hidden === any) b.hidden = !any;
+  if (b.classList.contains('on') !== dimOff) {
+    b.classList.toggle('on', dimOff);
+    b.title = dimOff ? 'Unwichtige Themen wieder ausgrauen' : 'Ausgegraute Themen normal anzeigen (z. B. für den Export)';
+  }
+}
+$('#dimBtn').addEventListener('click', () => {
+  setDimOff(!dimOff);
+  toast(dimOff ? 'Ausgegraute Themen werden jetzt normal angezeigt.' : 'Unwichtige Themen sind wieder ausgegraut.');
+});
+
 /* ================= context toolbar ================= */
 const ctx = $('#ctx');
 const IC = {
@@ -1527,6 +1558,8 @@ const IC = {
   notes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>',
   extra: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><rect x="15" y="9" width="6" height="6" rx="1.5"/><path d="M7 6c4.5 0 3.5 6 8 6M7 18c4.5 0 3.5-6 8-6"/></svg>',
   swap: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/></svg>',
+  anki: '<img class="anki-ico" src="anki.svg" alt="" draggable="false">',
+  dim: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17Z" fill="currentColor" stroke="none"/></svg>',
 };
 const hasOffsets = ids => ids.some(id => S.items[id] && S.items[id].type === 'node' && subtreeIds(id).some(x => S.items[x] && (S.items[x].dx || S.items[x].dy)));
 const swatch = (c, on, act, title) => `<button class="sw${on ? ' on' : ''}" style="--c:${c}" data-act="${act}" title="${title || ''}" aria-label="${title || 'Farbe'}"></button>`;
@@ -1540,7 +1573,7 @@ function updateCtx() {
   const items = ids.map(id => S.items[id]), types = new Set(items.map(kindOf));
   const one = items.length === 1 ? items[0] : null, t = types.size === 1 ? kindOf(items[0]) : 'mixed';
   const moved = t === 'node' && hasOffsets(ids);
-  const key = ids.join(',') + '|' + t + '|' + items.map(n => [n.color, n.shape, n.arrow, n.style, n.dash, n.size, n.collapsed].join(':')).join(';') + (one && M[one.id] ? M[one.id].kids.length + ':' + M[one.id].depth : '') + (moved ? '|moved' : '') + (notes.open ? '|notes' : '') + (picking ? '|pick' : '');
+  const key = ids.join(',') + '|' + t + '|' + items.map(n => [n.color, n.shape, n.arrow, n.style, n.dash, n.size, n.collapsed, n.anki, n.dim].join(':')).join(';') + (one && M[one.id] ? M[one.id].kids.length + ':' + M[one.id].depth : '') + (moved ? '|moved' : '') + (notes.open ? '|notes' : '') + (picking ? '|pick' : '');
   if (key !== ctxKey) {
     ctxKey = key; let h = '';
     if (t === 'node') {
@@ -1552,8 +1585,12 @@ function updateCtx() {
         if (!isRootNode(one)) h += ibtn('extra', 'extra', `Zweites Oberthema wählen (oder mit ${isMac ? '⌥' : 'Alt'} ziehen)`, !!picking);
         if (M[one.id] && M[one.id].kids.length) h += ibtn('fold', one.collapsed ? 'unfold' : 'fold', one.collapsed ? 'Aufklappen' : 'Zuklappen');
         h += ibtn('notes', 'notes', notes.open ? 'Notizen schließen' : 'Notizen (Doppelklick)', notes.open);
-      }
-      if (moved) h += (one ? '' : '<div class="sep"></div>') + ibtn('relayout', 'relayout', 'Anordnung zurücksetzen');
+      } else h += '<div class="sep"></div>';
+      const anki = items.every(n => n.anki);
+      h += ibtn('anki', 'anki', anki ? 'Anki-Markierung entfernen' : 'In Anki markieren', anki);
+      const dim = items.every(n => n.dim);
+      h += ibtn('dim', 'dim', dim ? 'Nicht mehr ausgrauen' : 'Ausgrauen: unwichtig, samt Unterthemen', dim);
+      if (moved) h += ibtn('relayout', 'relayout', 'Anordnung zurücksetzen');
     } else if (t === 'extra') {
       if (one) h += ibtn('swap', 'swap', 'Zum Hauptast machen: Das Thema wandert hierher');
     } else if (t === 'image') {
@@ -1604,6 +1641,12 @@ ctx.addEventListener('click', e => {
   else if (act === 'extra') { if (picking) endPick(); else startPick(ids[0]); return; }
   else if (act === 'swap') { swapExtra(items[0]); return; }
   else if (act === 'fold') { toggleCollapse(ids[0]); return; }
+  else if (act === 'anki') { const on = !items.every(n => n.anki); for (const n of items) { if (on) n.anki = true; else delete n.anki; } }
+  else if (act === 'dim') {
+    const on = !items.every(n => n.dim);
+    for (const n of items) { if (on) n.dim = true; else delete n.dim; }
+    if (on && dimOff) setDimOff(false); // show what just happened
+  }
   else if (act === 'notes') { if (notes.open) closeNotes(); else openNotes(ids[0], { focus: lastPointer !== 'touch' }); return; }
   else if (act === 'relayout') { for (const id of ids) for (const x of subtreeIds(id)) { const n = S.items[x]; if (n) { delete n.dx; delete n.dy; } } }
   else if (act === 'front') { let z = maxZ(); for (const n of [...items].sort((a, b) => (a.z || 0) - (b.z || 0))) n.z = ++z; }
@@ -2505,15 +2548,19 @@ async function exportPNG() {
   const c = cv.getContext('2d'); c.scale(scale, scale); c.translate(pad - b.x, pad - b.y);
   c.fillStyle = T.canvas; c.fillRect(b.x - pad, b.y - pad, W, H);
   c.lineCap = 'round'; c.lineJoin = 'round';
+  const greyed = id => !dimOff && !!(M[id] && M[id].dim); // faint and grey, as on the screen
   for (const id in M) {
     const m = M[id], n = S.items[id]; if (!n || !m.depth || m.hidden || !L[n.parent] || !L[id]) continue;
-    c.strokeStyle = m.color; c.lineWidth = m.depth === 1 ? 3 : 2; c.stroke(new Path2D(branchPath(L[n.parent], L[id], m.dir)));
+    c.globalAlpha = greyed(id) ? 0.5 : 1;
+    c.strokeStyle = greyed(id) ? T.link : m.color; c.lineWidth = m.depth === 1 ? 3 : 2; c.stroke(new Path2D(branchPath(L[n.parent], L[id], m.dir)));
   }
   for (const id in S.items) { // Zusatz-Äste
     const l = S.items[id]; if (id.startsWith('__') || !isExtra(l)) continue;
     const x = extraWire(l); if (!x) continue;
-    c.strokeStyle = x.c || T.link; c.lineWidth = x.w; c.stroke(new Path2D(x.d));
+    c.globalAlpha = greyed(l.b.id) ? 0.5 : 1;
+    c.strokeStyle = greyed(l.b.id) ? T.link : x.c || T.link; c.lineWidth = x.w; c.stroke(new Path2D(x.d));
   }
+  c.globalAlpha = 1;
   const lab = [];
   for (const id in S.items) {
     const l = S.items[id]; if (l.type !== 'link' || id.startsWith('__') || isExtra(l)) continue;
@@ -2539,6 +2586,7 @@ async function exportPNG() {
     const im = el && el.complete && el.naturalWidth ? el : await preloadImage(imageUrl(n.src));
     if (im.naturalWidth) pics[n.src] = im;
   }));
+  const ankiImg = order.some(n => n.type === 'node' && n.anki) ? await preloadImage('anki.svg') : null;
   for (const n of order) {
     const r = L[n.id];
     if (n.type === 'image') {
@@ -2563,12 +2611,14 @@ async function exportPNG() {
     } else if (n.type === 'stroke') {
       c.save(); c.translate(n.x, n.y); c.strokeStyle = n.color || T.ink; c.lineWidth = n.width || 3; c.stroke(new Path2D(strokePath(n.pts))); c.restore();
     } else if (n.type === 'node') {
-      const m = M[n.id] || { depth: 0 }, col = m.color || '#8790A3';
+      const dim = greyed(n.id), m = M[n.id] || { depth: 0 }, col = dim ? '#8790A3' : m.color || '#8790A3';
+      c.save(); if (dim) c.globalAlpha = 0.42;
       c.beginPath();
       if (m.depth === 0) {
+        const own = n.color ? (dim ? '#8790A3' : n.color) : null;
         c.save(); c.shadowColor = 'rgba(0,0,0,.16)'; c.shadowBlur = 16; c.shadowOffsetY = 6;
-        c.fillStyle = n.color ? n.color : T.rootBg; c.roundRect(r.x, r.y, r.w, r.h, 14); c.fill(); c.restore();
-        drawText(c, n.text || 'Hauptthema', { x: r.x + 22, y: r.y + 14, w: r.w - 44, h: r.h - 28 }, `700 21px ${disp}`, n.color ? '#fff' : T.rootFg, 1.35);
+        c.fillStyle = own || T.rootBg; c.roundRect(r.x, r.y, r.w, r.h, 14); c.fill(); c.restore();
+        drawText(c, n.text || 'Hauptthema', { x: r.x + 22, y: r.y + 14, w: r.w - 44, h: r.h - 28 }, `700 21px ${disp}`, own ? '#fff' : T.rootFg, 1.35);
       } else {
         const l1 = m.depth === 1, bw = l1 ? 2 : 1.5;
         c.fillStyle = mix(col, T.surface, l1 ? 0.15 : 0.10); c.roundRect(r.x + bw / 2, r.y + bw / 2, r.w - bw, r.h - bw, l1 ? 11 : 9); c.fill();
@@ -2576,6 +2626,12 @@ async function exportPNG() {
         const px = l1 ? 15 : 13, py = l1 ? 9 : 7;
         drawText(c, n.text || 'Thema', { x: r.x + px, y: r.y + py, w: r.w - px * 2 + 1, h: r.h - py * 2 }, `${l1 ? 600 : 400} ${l1 ? 16 : 15}px ${ui}`, T.ink, 1.35);
       }
+      if (n.anki && ankiImg && ankiImg.naturalWidth) { // the Anki symbol at the top right corner, as on the screen
+        const x = r.x + r.w - 11, y = r.y - 9;
+        c.beginPath(); c.roundRect(x - 1.5, y - 1.5, 23, 23, 6); c.fillStyle = T.surface; c.fill();
+        c.drawImage(ankiImg, x, y, 20, 20);
+      }
+      c.restore();
     }
   }
   cv.toBlob(blob => { if (blob) saveFile(fileBase() + '.png', blob); else toast('Das Bild ist zu groß für den Export.'); }, 'image/png');

@@ -2,6 +2,16 @@
 
 Versionsnummern folgen dem Schema `Major.Minor.Patch`. Ändert sich das Datenformat, steht es hier dabei.
 
+## 1.5.0 – 2026-12-15
+
+Datenformat bleibt 1. Neu sind nur die optionalen Felder `anki` und `dim` an Mindmap-Themen, alte Boards funktionieren unverändert.
+
+- Anki-Zeichen: Mit dem Knopf mit dem Anki-Symbol in der Leiste über einem Thema markierst du es als „in Anki“, etwa wenn der Ablauf aus den Notizen schon als Karteikarten in Anki steht. Das Symbol erscheint dann klein am Thema, neben dem Notiz-Zeichen. Nochmal klicken entfernt die Markierung.
+- Ausgrauen: Der Knopf mit dem halben Kreis graut ein Thema samt Unterthemen aus, etwa Details, die du nicht mehr lernen musst. Sie bleiben in der Mindmap, treten aber zurück.
+- Der gleiche Knopf oben rechts zeigt alle ausgegrauten Themen vorübergehend normal, zum Beispiel für den Export. Ein zweiter Klick graut sie wieder aus. Er erscheint, sobald ein Thema ausgegraut ist.
+- Mehrere ausgewählte Themen lassen sich auf einmal markieren oder ausgrauen.
+- Der PNG-Export zeigt Anki-Symbole und ausgegraute Themen so, wie sie gerade auf dem Bildschirm stehen.
+
 ## 1.4.0 – 2026-12-14
 
 Datenformat bleibt 1. Ein Zusatz-Ast ist eine Verbindung (`link`) mit dem neuen optionalen Feld `branch: true`: `a` ist das zweite Oberthema, `b` das Thema. Ältere Versionen zeigen ihn als einfache Linie ohne Pfeil.

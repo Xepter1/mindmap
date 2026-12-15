@@ -51,7 +51,7 @@ const col = v => (typeof v === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(v) ? v : u
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 const KNOWN = new Set(['id', 'type', 'z', 'parent', 'order', 'text', 'x', 'y', 'dx', 'dy', 'side', 'color', 'collapsed',
-  'a', 'b', 'label', 'arrow', 'style', 'dash', 'branch', 'w', 'h', 'shape', 'size', 'pts', 'width', 'note', 'src']);
+  'a', 'b', 'label', 'arrow', 'style', 'dash', 'branch', 'w', 'h', 'shape', 'size', 'pts', 'width', 'note', 'src', 'anki', 'dim']);
 
 /** Normalise one item of a known type. Unknown fields are carried over unchanged. */
 export function sanitizeItem(n) {
@@ -98,6 +98,10 @@ export function sanitizeItem(n) {
   // since 1.2.0: free-text notes (the app shows them for mindmap topics); blank notes are dropped
   const note = str(n.note, LIMITS.noteLength);
   if (note.trim()) o.note = note;
+  // since 1.5.0: "in Anki" marker, e.g. the topic's steps are already flashcards (the app shows a badge on topics)
+  if (n.anki) o.anki = true;
+  // since 1.5.0: marked as less important; the app draws such topics grey, together with their subtopics
+  if (n.dim) o.dim = true;
   for (const k of Object.keys(n)) if (!KNOWN.has(k) && !(k in o)) o[k] = n[k];
   return o;
 }

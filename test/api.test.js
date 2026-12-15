@@ -251,6 +251,29 @@ test('copies and imports keep a Zusatz-Ast wired to the copied topics', () => {
   assert.notEqual(links[0].id, 'x');
 });
 
+test('topic marks "in Anki" and "greyed out" (since 1.5.0) are stored, false values dropped', async () => {
+  const dir = await tmp();
+  let s = await start(dir);
+  const { data } = await s.call('POST', '/api/boards', { name: 'Anki' });
+  await s.call('POST', `/api/boards/${data.id}/changes`, { changes: [
+    { id: 'r', data: { type: 'node', parent: null, order: 1, text: 'Gießverfahren', x: 0, y: 0 } },
+    { id: 'k', data: { type: 'node', parent: 'r', order: 1, text: 'Schleuderguss', anki: true } },
+    { id: 'n', data: { type: 'node', parent: 'r', order: 2, text: 'Spritzguss', anki: false, dim: 0 } },
+    { id: 'g', data: { type: 'node', parent: 'r', order: 3, text: 'Gleitziehbiegen', dim: true, anki: true } },
+  ] });
+  await s.app.close();
+  s = await start(dir);
+  const { items } = (await s.call('GET', `/api/boards/${data.id}`)).data;
+  assert.equal(items.k.anki, true);
+  assert.equal('anki' in items.n, false);
+  assert.equal('anki' in items.r, false);
+  assert.equal(items.g.dim, true);
+  assert.equal(items.g.anki, true);
+  assert.equal('dim' in items.n, false);
+  assert.equal('dim' in items.k, false);
+  await s.app.close();
+});
+
 test('pictures (since 1.3.0): upload, download and checks', async () => {
   const s = await start(await tmp());
   const up = await upload(s, PNG);

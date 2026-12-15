@@ -50,6 +50,9 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
     </button>
     <div class="sep"></div>
+    <button class="btn" id="dimBtn" title="Ausgegraute Themen normal anzeigen (z. B. für den Export)" aria-label="Ausgegraute Themen normal anzeigen" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17Z" fill="currentColor" stroke="none"/></svg>
+    </button>
     <button class="btn" id="exportBtn" title="Export &amp; Import" aria-label="Export und Import" aria-haspopup="true">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
       <span class="hide-sm">Export</span>
@@ -146,6 +149,8 @@
       <dt>Doppelklick</dt><dd>Auf ein Thema: Notizen öffnen. Auf ein Bild: groß anzeigen. Auf Haftnotiz, Form oder Text: Text bearbeiten</dd>
       <dt><kbd>⌘</kbd> <kbd>Enter</kbd></dt><dd>Zwischen Thema und Notizen wechseln</dd>
       <dt>Notizfeld</dt><dd>Folgt der Auswahl. Listen mit „1.“ oder „-“ setzt <kbd>Enter</kbd> fort</dd>
+      <dt>Anki-Zeichen</dt><dd>Knopf mit dem Anki-Symbol über einem Thema: markiert es als „in Anki“, das Symbol erscheint dann klein am Thema. Nochmal klicken entfernt die Markierung</dd>
+      <dt>Ausgrauen</dt><dd>Knopf mit dem halben Kreis über einem Thema: graut es samt Unterthemen aus, etwa für Details, die du nicht mehr lernen musst. Derselbe Knopf oben rechts zeigt alle ausgegrauten Themen vorübergehend normal, zum Beispiel für den Export</dd>
       <dt>Bilder</dt><dd>Einfügen mit <kbd>⌘</kbd> <kbd>V</kbd>, hineinziehen oder mit <kbd>B</kbd> auswählen. In den Notizen landen sie an der Schreibmarke</dd>
       <dt>Bild ändern</dt><dd>Ecke ziehen: Größe (Seitenverhältnis bleibt). In den Notizen: <kbd>Entf</kbd> oder × entfernt es</dd>
       <dt>Pfeiltasten</dt><dd>Zwischen Knoten wechseln, andere Elemente verschieben</dd>
