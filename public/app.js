@@ -2789,7 +2789,7 @@ async function itemsOfBoard(id) {
 }
 async function duplicateBoard(id) {
   const m = boards.find(b => b.id === id); if (!m) return;
-  try { const items = remapItems(await itemsOfBoard(id)); await createBoard(nextName(m.name + ' (Kopie)'), items); toast('Board dupliziert'); }
+  try { const items = remapItems(await itemsOfBoard(id)), name = nextName(m.name + ' (Kopie)'); await createBoard(name, items); toast(`Kopie angelegt und geöffnet: „${name}“`, 4000); }
   catch (e) { toast('Das Board konnte nicht dupliziert werden.'); }
 }
 async function deleteBoard(id) {
@@ -2838,7 +2838,7 @@ function buildBoardsMenu() {
       h += `<div class="confirm"><span>„${esc(b.name)}“ löschen? Es bleibt 30 Tage im Papierkorb des Servers.</span><button class="btn danger" data-bact="del-yes" data-bid="${b.id}">Löschen</button><button class="btn" data-bact="del-no">Abbrechen</button></div>`;
       continue;
     }
-    h += `<div class="brow${b.id === S.boardId ? ' cur' : ''}"><button class="btn open" data-bact="open" data-bid="${b.id}"><span class="nm">${esc(b.name)}</span><span class="dt">${fmtDate(b.updatedAt)}</span></button>`;
+    h += `<div class="brow${b.id === S.boardId ? ' cur' : ''}"><button class="btn open" data-bact="open" data-bid="${b.id}" title="${esc(b.name)}"><span class="nm">${esc(b.name)}</span><span class="dt">${fmtDate(b.updatedAt)}</span></button>`;
     if (!S.readOnly) h += `<button class="btn mini" data-bact="dup" data-bid="${b.id}" title="Duplizieren" aria-label="Duplizieren"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></button><button class="btn mini danger" data-bact="del" data-bid="${b.id}" title="Löschen" aria-label="Löschen">${IC.trash}</button>`;
     h += '</div>';
   }
@@ -2871,7 +2871,10 @@ function openMenu(id, anchor, alignRight) {
   const r = anchor.getBoundingClientRect();
   m.style.top = r.bottom + 8 + 'px';
   if (alignRight) { m.style.right = innerWidth - r.right + 'px'; m.style.left = 'auto'; }
-  else { m.style.left = Math.max(12, r.left - 6) + 'px'; m.style.right = 'auto'; }
+  else { // measured at the left edge first, then moved so long board names keep the menu on screen
+    m.style.right = 'auto'; m.style.left = '12px';
+    m.style.left = Math.max(12, Math.min(r.left - 6, innerWidth - m.offsetWidth - 12)) + 'px';
+  }
 }
 function closeMenus() {
   let was = false;

@@ -2,6 +2,14 @@
 
 Versionsnummern folgen dem Schema `Major.Minor.Patch`. Ändert sich das Datenformat, steht es hier dabei.
 
+## 1.6.1 – 2026-12-17
+
+Datenformat bleibt 1.
+
+- Behoben: In der Board-Liste lag der Knopf „Duplizieren“ über dem Board-Namen. Ein Klick auf einen Namen hat deshalb das Board kopiert statt es zu öffnen, und die Namen waren nicht zu sehen. Der Fehler steckte schon seit 1.0.0 in der Liste.
+- Lange Board-Namen werden in der Liste gekürzt, der volle Name steht im Hinweis beim Darüberfahren. Die Liste bleibt auch auf dem Handy ganz im Bild.
+- Nach dem Duplizieren sagt ein Hinweis, dass jetzt die Kopie offen ist, und nennt ihren Namen.
+
 ## 1.6.0 – 2026-12-17
 
 Datenformat bleibt 1. Zeichnungen sind die bekannten Elementtypen `shape`, `link` und `text` mit dem neuen optionalen Feld `sketch: true`. Dazu kommen optionale Stil-Felder: `stroke`, `fill`, `lw`, `line`, `rough`, `sharp`, `font` und `size` bei Formen, `lw`, `line`, `rough` und `bend` bei Pfeilen, `font` bei Texten. Ältere Versionen zeigen Zeichnungen im bisherigen glatten Stil.
