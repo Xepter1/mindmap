@@ -51,7 +51,8 @@ const col = v => (typeof v === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(v) ? v : u
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 const KNOWN = new Set(['id', 'type', 'z', 'parent', 'order', 'text', 'x', 'y', 'dx', 'dy', 'side', 'color', 'collapsed',
-  'a', 'b', 'label', 'arrow', 'style', 'dash', 'branch', 'w', 'h', 'shape', 'size', 'pts', 'width', 'note', 'src', 'anki', 'dim']);
+  'a', 'b', 'label', 'arrow', 'style', 'dash', 'branch', 'w', 'h', 'shape', 'size', 'pts', 'width', 'note', 'src', 'anki', 'dim',
+  'sketch', 'stroke', 'fill', 'lw', 'line', 'rough', 'sharp', 'font', 'bend']);
 
 /** Normalise one item of a known type. Unknown fields are carried over unchanged. */
 export function sanitizeItem(n) {
@@ -102,6 +103,25 @@ export function sanitizeItem(n) {
   if (n.anki) o.anki = true;
   // since 1.5.0: marked as less important; the app draws such topics grey, together with their subtopics
   if (n.dim) o.dim = true;
+  // since 1.6.0: drawing style from the Zeichen-Modus. sketch: hand-drawn look and handwriting. For a
+  // shape, color stays the fill colour (none: hollow) and stroke is the line colour; links and texts keep
+  // using color for their line or text. Older versions draw such items in the plain style.
+  if (n.type === 'shape' || n.type === 'link' || n.type === 'text') {
+    if (n.sketch) o.sketch = true;
+    if (n.font === 'normal') o.font = 'normal'; // instead of the handwriting
+  }
+  if (n.type === 'shape' || n.type === 'link') {
+    if (num(n.lw) > 0) o.lw = clamp(num(n.lw), 0.5, 20); // line width, default 2
+    if (n.line === 'dash' || n.line === 'dot') o.line = n.line;
+    if (n.rough === 0 || n.rough === 2) o.rough = n.rough; // 0 clean, 2 very sketchy; default 1
+  }
+  if (n.type === 'shape') {
+    if (col(n.stroke)) o.stroke = col(n.stroke);
+    if (['hatch', 'cross', 'solid'].includes(n.fill)) o.fill = n.fill; // how the fill colour is laid on, default hatch
+    if (n.sharp) o.sharp = true; // rectangle with pointed corners
+    if (num(n.size)) o.size = clamp(num(n.size), 8, 200); // text size
+  }
+  if (n.type === 'link' && num(n.bend)) o.bend = clamp(num(n.bend), -1e5, 1e5); // bow sideways from the straight line
   for (const k of Object.keys(n)) if (!KNOWN.has(k) && !(k in o)) o[k] = n[k];
   return o;
 }

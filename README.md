@@ -7,6 +7,7 @@ Mindmaps und Whiteboards im Browser, gehostet auf deinem eigenen Server (Raspber
 - Themen mit zwei Oberthemen: mit `⌥` auf ein zweites Oberthema ziehen, ein Zusatz-Ast verbindet beide
 - Anki-Zeichen an Themen: zeigt auf einen Blick, welche Abläufe schon als Karteikarten in Anki stehen
 - Unwichtige Themen ausgrauen, ein Schalter zeigt sie bei Bedarf wieder normal (etwa für den Export)
+- Zeichen-Modus wie in Excalidraw: Formen, Pfeile und Texte im Handzeichen-Look. Pfeile haften an Formen und Mindmap-Themen
 - Bilder auf der Fläche und in den Notizen: einfügen (⌘V), hineinziehen oder mit dem Bild-Knopf auswählen
 - Haftnotizen, Text, Formen, Pfeile mit Beschriftung, Stift
 - Mehrere Boards, Export als PNG oder JSON, komplette Sicherung mit einem Klick
@@ -131,7 +132,7 @@ Updates: `./deploy/update.sh` (holt den neuesten Stand per `git pull` und baut n
 
 ```bash
 npm run dev    # Server mit automatischem Neustart auf http://localhost:8090
-npm test       # Tests (Speichern, Migration, Backup, Login, Live-Sync, Bilder, Zusatz-Äste, Anki-Zeichen, Ausgrauen)
+npm test       # Tests (Speichern, Migration, Backup, Login, Live-Sync, Bilder, Zusatz-Äste, Anki-Zeichen, Ausgrauen, Zeichnungen)
 ```
 
 ```

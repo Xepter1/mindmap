@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../server/app.js';
 import { FORMAT, LIMITS, noteImageLine, remapItems } from '../public/shared/model.js';
+import { seedOf, shapePaths, linkPaths } from '../public/sketch.js';
 
 const quiet = { info() {}, error() {}, warn() {}, log() {} };
 
@@ -272,6 +273,63 @@ test('topic marks "in Anki" and "greyed out" (since 1.5.0) are stored, false val
   assert.equal('dim' in items.n, false);
   assert.equal('dim' in items.k, false);
   await s.app.close();
+});
+
+test('drawings from the Zeichen-Modus (since 1.6.0) keep their style, wrong values are dropped', async () => {
+  const dir = await tmp();
+  let s = await start(dir);
+  const { data } = await s.call('POST', '/api/boards', { name: 'Zeichnung' });
+  await s.call('POST', `/api/boards/${data.id}/changes`, { changes: [
+    { id: 'box', data: { type: 'shape', shape: 'rect', sketch: true, x: 0, y: 0, w: 160, h: 100, text: 'Rohteil', color: '#A5D8FF',
+      stroke: '#1971C2', fill: 'cross', lw: 4, line: 'dot', rough: 2, sharp: true, font: 'normal', size: 28 } },
+    { id: 'odd', data: { type: 'shape', shape: 'ellipse', sketch: 1, x: 300, y: 0, w: 120, h: 80, text: '',
+      stroke: 'red', fill: 'zigzag', lw: -3, line: 'wavy', rough: 7, font: 'Comic', size: 'big' } },
+    { id: 'arr', data: { type: 'link', sketch: true, a: { id: 'box' }, b: { id: 'odd' }, arrow: 'both', label: 'dann', bend: 42.5, lw: 1, rough: 0 } },
+    { id: 'txt', data: { type: 'text', sketch: true, x: 0, y: 200, text: 'Notiz', size: 20, color: '#2F9E44' } },
+    { id: 'old', data: { type: 'shape', shape: 'rect', x: 0, y: 400, w: 160, h: 110, text: '', color: '#A9D4FF' } },
+  ] });
+  await s.app.close();
+  s = await start(dir);
+  const { items } = (await s.call('GET', `/api/boards/${data.id}`)).data;
+  const pick = (o, keys) => Object.fromEntries(keys.filter(k => k in o).map(k => [k, o[k]]));
+  const style = ['sketch', 'stroke', 'fill', 'lw', 'line', 'rough', 'sharp', 'font', 'size', 'bend'];
+  assert.deepEqual(pick(items.box, style), { sketch: true, stroke: '#1971C2', fill: 'cross', lw: 4, line: 'dot', rough: 2, sharp: true, font: 'normal', size: 28 });
+  assert.deepEqual(pick(items.odd, style), { sketch: true }, 'invalid style values are dropped');
+  assert.deepEqual(pick(items.arr, style), { sketch: true, lw: 1, rough: 0, bend: 42.5 });
+  assert.deepEqual([items.arr.a, items.arr.b, items.arr.arrow, items.arr.label], [{ id: 'box' }, { id: 'odd' }, 'both', 'dann']);
+  assert.deepEqual(pick(items.txt, style), { sketch: true, size: 20 });
+  assert.equal(items.txt.color, '#2F9E44');
+  assert.deepEqual(pick(items.old, style), {}, 'plain shapes stay as they were');
+  await s.app.close();
+});
+
+test('copies keep drawn arrows stuck to the copied shapes, with their bend', () => {
+  const out = remapItems([
+    { id: 'a', type: 'shape', shape: 'rect', sketch: true, x: 0, y: 0, w: 100, h: 60 },
+    { id: 'b', type: 'shape', shape: 'diamond', sketch: true, x: 200, y: 0, w: 100, h: 60 },
+    { id: 'l', type: 'link', sketch: true, a: { id: 'a' }, b: { id: 'b' }, arrow: 'end', bend: -30 },
+  ]);
+  const shapes = Object.fromEntries(out.filter(n => n.type === 'shape').map(n => [n.shape, n.id]));
+  const link = out.find(n => n.type === 'link');
+  assert.deepEqual([link.a.id, link.b.id], [shapes.rect, shapes.diamond]);
+  assert.equal(link.bend, -30);
+  assert.equal(link.sketch, true);
+});
+
+test('hand-drawn paths look the same on every device and only change with the item', () => {
+  const style = { seed: seedOf('box'), rough: 1, lw: 2, fill: 'hatch', sharp: false, dashed: false };
+  for (const kind of ['rect', 'ellipse', 'diamond']) {
+    const p = shapePaths(kind, 160, 100, style);
+    assert.ok(p.outline.startsWith('M') && p.hatch.length > 100, kind);
+    assert.deepEqual(shapePaths(kind, 160, 100, style), p, 'same item, same drawing');
+    assert.notEqual(shapePaths(kind, 160, 100, { ...style, seed: seedOf('other') }).outline, p.outline, 'another item wobbles differently');
+    assert.equal(shapePaths(kind, 160, 100, { ...style, fill: 'solid' }).outline, p.outline, 'the filling does not move the outline');
+  }
+  const clean = linkPaths([[0, 0], [100, 0]], [], { seed: 1, rough: 0, lw: 2 });
+  const ys = clean.body.replace(/[MC]/g, ' ').trim().split(/\s+/).map(Number).filter((_, i) => i % 2 === 1);
+  assert.ok(ys.length >= 4 && ys.every(y => y === 0), 'clean lines stay straight');
+  const arrow = linkPaths([[0, 0], [200, 0]], [[[200, 0], [0, 0]]], { seed: 1, rough: 1, lw: 2 });
+  assert.ok(arrow.heads.split('M').length - 1 >= 2, 'an arrowhead has two wings');
 });
 
 test('pictures (since 1.3.0): upload, download and checks', async () => {

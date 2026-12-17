@@ -1,5 +1,6 @@
 // Ideenraum – browser app. Talks to the server (see /server) through /api.
 import { uid, sanitizeItem, remapItems, TYPES, FORMAT, LIMITS, IMAGE_RE, IMAGE_TYPES, NOTE_IMAGE_LINE, noteImageLine, imageIds } from './shared/model.js';
+import { seedOf, shapePaths, linkPaths, outlinePath } from './sketch.js';
 
 /* ================= basics ================= */
 const $ = s => document.querySelector(s);
@@ -21,7 +22,30 @@ const S = {
   boardId: null, items: {}, cam: { x: 0, y: 0, z: 1 },
   sel: new Set(), tool: 'select', editing: null, readOnly: false,
   stickyColor: STICKY[0], shapeKind: 'rect',
+  mode: 'mindmap', // which tools the bar shows: 'mindmap' or 'draw' (Zeichen-Modus, since 1.6.0)
 };
+
+/* ---- Zeichen-Modus (since 1.6.0): hand-drawn shapes, arrows and texts, as in Excalidraw ---- */
+const INK = ['#E03131', '#F08C00', '#2F9E44', '#1971C2', '#7048E8', '#C2255C'];
+const INK_NAMES = ['Rot', 'Orange', 'Grün', 'Blau', 'Violett', 'Pink'];
+const BG = ['#FFC9C9', '#FFD8A8', '#FFEC99', '#B2F2BB', '#A5D8FF', '#D0BFFF'];
+const BG_NAMES = ['Rot', 'Orange', 'Gelb', 'Grün', 'Blau', 'Violett'];
+// In the dark look the line colours are shown lighter, so they stand out from the background (stored stays the same)
+const INK_DARK = { '#E03131': '#FF6B6B', '#F08C00': '#FFA94D', '#2F9E44': '#51CF66', '#1971C2': '#4DABF7', '#7048E8': '#9775FA', '#C2255C': '#F06595' };
+const darkMQ = matchMedia('(prefers-color-scheme: dark)');
+const isDark = () => { const t = document.documentElement.dataset.theme; return t ? t === 'dark' : darkMQ.matches; };
+const inkOf = c => (c && isDark() && INK_DARK[c]) || c;
+const DRAW_TOOLS = new Set(['rect', 'diamond', 'ellipse', 'arrow', 'line']);
+const PEN_W = { 1: 2, 2: 3, 4: 6 }; // pen width for thin, medium, thick
+// The style of the next drawing. Changing the style of a selected drawing changes it too, as in Excalidraw.
+const DRAW_DEFAULT = { stroke: null, bg: null, fill: 'hatch', lw: 2, line: null, rough: 1, sharp: false, font: 'hand', size: 20, arrow: 'end' };
+const DRAW_OK = {
+  stroke: v => v === null || INK.includes(v), bg: v => v === null || BG.includes(v), fill: v => ['hatch', 'cross', 'solid'].includes(v),
+  lw: v => [1, 2, 4].includes(v), line: v => v === null || v === 'dash' || v === 'dot', rough: v => [0, 1, 2].includes(v),
+  sharp: v => typeof v === 'boolean', font: v => v === 'hand' || v === 'normal', size: v => [16, 20, 28, 36].includes(v), arrow: v => v === 'end' || v === 'both',
+};
+S.draw = Object.assign({}, DRAW_DEFAULT);
+{ const v = lsGet('draw'); if (v && typeof v === 'object') for (const k in DRAW_OK) if (k in v && DRAW_OK[k](v[k])) S.draw[k] = v[k]; }
 let boards = [];          // board metadata list
 let base = {};            // id -> JSON string of last committed item state
 const undoStack = [], redoStack = [];
@@ -204,7 +228,7 @@ const isNode = n => n && n.type === 'node';
 function maxZ() { let m = 0; for (const id in S.items) m = Math.max(m, S.items[id].z || 0); return m; }
 function minZ() {
   let m = Infinity;
-  for (const id in S.items) { const n = S.items[id]; if (n.type !== 'node' && n.type !== 'link' && !id.startsWith('__')) m = Math.min(m, n.z || 0); }
+  for (const id in S.items) { const n = S.items[id]; if (n.type !== 'node' && (n.type !== 'link' || n.sketch) && !id.startsWith('__')) m = Math.min(m, n.z || 0); }
   return m === Infinity ? 0 : m;
 }
 function kidsOf(id) {
@@ -236,6 +260,78 @@ function linksOf(ids) {
 function newItem(type, props) {
   const o = Object.assign({ id: uid(), type, z: maxZ() + 1 }, props);
   S.items[o.id] = o; return o;
+}
+/** Drawn in the Zeichen-Modus: hand-drawn look and handwriting. */
+const isSketch = n => !!(n && n.sketch && (n.type === 'shape' || n.type === 'link' || n.type === 'text'));
+const isSketchLink = l => !!(l && l.type === 'link' && l.sketch && !l.branch);
+/** Items the style panel works on: drawings, and pen strokes while the Zeichen-Modus is on. */
+const styleable = n => isSketch(n) || (!!n && n.type === 'stroke' && S.mode === 'draw');
+// While an item is being drawn it already knows its future id, so its wobble stays the same when it is done.
+const seedFor = n => seedOf(n.seedId || n.id);
+/** Fields of a new drawing, from the current style. kind: the tool (rect, diamond, ellipse, arrow, line). */
+function drawProps(type, kind) {
+  const d = S.draw, o = { sketch: true };
+  if (type === 'shape') {
+    o.text = '';
+    if (d.stroke) o.stroke = d.stroke;
+    if (d.bg) { o.color = d.bg; if (d.fill !== 'hatch') o.fill = d.fill; }
+    if (d.lw !== 2) o.lw = d.lw;
+    if (d.line) o.line = d.line;
+    if (d.rough !== 1) o.rough = d.rough;
+    if (d.sharp && kind === 'rect') o.sharp = true;
+    if (d.font !== 'hand') o.font = d.font;
+    if (d.size !== 20) o.size = d.size;
+  } else if (type === 'link') {
+    // style 'straight' only matters for older versions: they show the arrow as a plain straight link
+    Object.assign(o, { label: '', style: 'straight', arrow: kind === 'line' ? 'none' : d.arrow });
+    if (d.stroke) o.color = d.stroke;
+    if (d.lw !== 2) o.lw = d.lw;
+    if (d.line) o.line = d.line;
+    if (d.rough !== 1) o.rough = d.rough;
+  } else if (type === 'text') {
+    o.size = d.size;
+    if (d.stroke) o.color = d.stroke;
+    if (d.font !== 'hand') o.font = d.font;
+  }
+  return o;
+}
+/** Is world point pt inside the outline (rect, ellipse or diamond) of box r, grown by pad? */
+function insideShape(kind, r, pt, pad) {
+  const hw = r.w / 2 + pad, hh = r.h / 2 + pad;
+  if (hw <= 0 || hh <= 0) return false;
+  const dx = Math.abs(pt.x - (r.x + r.w / 2)), dy = Math.abs(pt.y - (r.y + r.h / 2));
+  if (kind === 'ellipse') return (dx / hw) ** 2 + (dy / hh) ** 2 <= 1;
+  if (kind === 'diamond') return dx / hw + dy / hh <= 1;
+  return dx <= hw && dy <= hh;
+}
+const outlineKind = n => (n && n.type === 'shape' ? n.shape || 'rect' : 'rect');
+/**
+ * The item an arrow end at world point pt sticks to, or null: the topmost one. Filled items catch it
+ * from inside and a little around, hollow drawings only near their line, as in Excalidraw.
+ */
+function bindTarget(pt, exclude) {
+  let best = null, bestZ = -Infinity;
+  for (const id in S.items) {
+    if (id.startsWith('__') || (exclude && exclude.has(id))) continue;
+    const n = S.items[id], r = L[id];
+    if (!r || n.type === 'link' || n.type === 'stroke' || (M[id] && M[id].hidden)) continue;
+    const kind = outlineKind(n), tol = Math.max(10 / S.cam.z, Math.min(Math.min(r.w, r.h) * 0.25, 24));
+    if (!insideShape(kind, r, pt, tol)) continue;
+    if (n.type === 'shape' && n.sketch && !n.color && insideShape(kind, r, pt, -tol)) continue;
+    const z = (n.type === 'node' ? 1e5 : 0) + (n.z || 0);
+    if (z > bestZ) { bestZ = z; best = id; }
+  }
+  return best;
+}
+/** The topmost drawn shape whose outline contains pt (among ids, or among all items). */
+function sketchShapeAt(pt, ids) {
+  let best = null, bestZ = -Infinity;
+  for (const id of ids || Object.keys(S.items)) {
+    const n = S.items[id], r = L[id];
+    if (!n || !r || n.type !== 'shape' || !n.sketch || id.startsWith('__') || !insideShape(outlineKind(n), r, pt, 4 / S.cam.z)) continue;
+    if ((n.z || 0) > bestZ) { bestZ = n.z || 0; best = id; }
+  }
+  return best;
 }
 
 /* ---- Zusatz-Äste (since 1.4.0): a topic that also hangs under a second parent ---- */
@@ -365,7 +461,49 @@ function anchor(ep, tx, ty) {
   }
   const s = dy >= 0 ? 1 : -1; return { x: ep.cx, y: ep.cy + s * (r.h / 2 + g), nx: 0, ny: s };
 }
+/** Where the line from the centre of item id towards (tx, ty) leaves its outline, plus a small gap; null if (tx, ty) lies inside. */
+function clipOut(id, cx, cy, tx, ty) {
+  const r = L[id], dx = tx - cx, dy = ty - cy, d = Math.hypot(dx, dy);
+  if (!r || d < 1e-6) return null;
+  const hw = r.w / 2, hh = r.h / 2, kind = outlineKind(S.items[id]);
+  const t = kind === 'ellipse' ? 1 / Math.hypot(dx / hw, dy / hh)
+    : kind === 'diamond' ? 1 / (Math.abs(dx) / hw + Math.abs(dy) / hh)
+    : Math.min(Math.abs(dx) > 1e-9 ? hw / Math.abs(dx) : Infinity, Math.abs(dy) > 1e-9 ? hh / Math.abs(dy) : Infinity);
+  if (!(t < 1)) return null;
+  return { x: cx + dx * t + dx / d * 6, y: cy + dy * t + dy / d * 6 };
+}
+/**
+ * A drawn arrow or line (since 1.6.0): straight from centre to centre of what it sticks to, ending at the
+ * outlines. bend shifts the middle sideways, which makes a smooth curve.
+ */
+function sketchGeom(l) {
+  const ea = endPoint(l.a), eb = endPoint(l.b);
+  if (!ea || !eb) return null;
+  const P = { x: ea.cx, y: ea.cy }, Q = { x: eb.cx, y: eb.cy };
+  const dx = Q.x - P.x, dy = Q.y - P.y, len = Math.hypot(dx, dy) || 1, bend = l.bend || 0, n = { x: -dy / len, y: dx / len };
+  const C = bend ? { x: (P.x + Q.x) / 2 + n.x * bend * 2, y: (P.y + Q.y) / 2 + n.y * bend * 2 } : null; // control point
+  const A = (ea.r && clipOut(l.a.id, P.x, P.y, (C || Q).x, (C || Q).y)) || P;
+  const B = (eb.r && clipOut(l.b.id, Q.x, Q.y, (C || P).x, (C || P).y)) || Q;
+  if (!C) return { A, B, c1: A, c2: B, C, P, Q, n, mid: { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 }, d: `M${r1(A.x)} ${r1(A.y)} L${r1(B.x)} ${r1(B.y)}` };
+  const c1 = { x: A.x + (C.x - A.x) * 2 / 3, y: A.y + (C.y - A.y) * 2 / 3 }, c2 = { x: B.x + (C.x - B.x) * 2 / 3, y: B.y + (C.y - B.y) * 2 / 3 };
+  return { A, B, c1, c2, C, P, Q, n, mid: { x: (A.x + 2 * C.x + B.x) / 4, y: (A.y + 2 * C.y + B.y) / 4 },
+    d: `M${r1(A.x)} ${r1(A.y)} Q${r1(C.x)} ${r1(C.y)} ${r1(B.x)} ${r1(B.y)}` };
+}
+/** Hand-drawn paths of a drawn arrow or line for geometry g. */
+function sketchLinkPaths(l, g) {
+  const pts = [];
+  if (g.C) for (let i = 0; i <= 10; i++) { const t = i / 10, u = 1 - t; pts.push([u * u * g.A.x + 2 * u * t * g.C.x + t * t * g.B.x, u * u * g.A.y + 2 * u * t * g.C.y + t * t * g.B.y]); }
+  else pts.push([g.A.x, g.A.y], [g.B.x, g.B.y]);
+  const ar = l.arrow || 'end', heads = [], from = e => (g.C ? [g.C.x, g.C.y] : [e.x, e.y]);
+  if (ar !== 'none') heads.push([[g.B.x, g.B.y], from(g.A)]);
+  if (ar === 'both') heads.push([[g.A.x, g.A.y], from(g.B)]);
+  return linkPaths(pts, heads, { seed: seedFor(l), rough: l.rough ?? 1, lw: l.lw || 2, dashed: !!(l.line || l.dash) });
+}
+const lineStyle = n => n.line || (n.dash ? 'dash' : null);
+/** Dashes of a drawn line, as in Excalidraw. */
+const dashList = (line, lw) => (line === 'dash' ? [8, 8 + lw] : line === 'dot' ? [1.5, 6 + lw] : []);
 function linkGeom(l) {
+  if (l.sketch && !l.branch) return sketchGeom(l);
   const ea = endPoint(l.a), eb = endPoint(l.b);
   if (!ea || !eb) return null;
   const A = anchor(ea, eb.cx, eb.cy), B = anchor(eb, ea.cx, ea.cy);
@@ -430,6 +568,17 @@ function strokePath(pts) {
   }
   const n = pts.length; return d + ` L${pts[n - 2]} ${pts[n - 1]}`;
 }
+/** SVG content of a drawn shape (since 1.6.0): filling, line, and an invisible outline for clicks. */
+function sketchShapeSvg(n) {
+  const kind = n.shape || 'rect', lw = n.lw || 2, fill = n.color ? n.fill || 'hatch' : '';
+  const p = shapePaths(kind, n.w, n.h, { seed: seedFor(n), rough: n.rough ?? 1, lw, fill, sharp: !!n.sharp, dashed: !!n.line });
+  let h = '';
+  if (p.fill) h += `<path d="${p.fill}" fill="${n.color}"/>`;
+  if (p.hatch) h += `<path d="${p.hatch}" fill="none" stroke="${n.color}" stroke-width="${Math.max(1, lw * 0.6)}" stroke-linecap="round"/>`;
+  const da = dashList(n.line, lw).join(' ');
+  h += `<path d="${p.outline}" fill="none" stroke="${inkOf(n.stroke) || 'var(--ink)'}" stroke-width="${n.line ? lw + 0.5 : lw}" stroke-linecap="round" stroke-linejoin="round"${da ? ` stroke-dasharray="${da}"` : ''}/>`;
+  return h + `<path class="hit" d="${outlinePath(kind, n.w, n.h, n.sharp)}"/>`;
+}
 function shapeSvg(kind, w, h) {
   const st = 'fill="var(--c)" stroke="rgba(0,0,0,.18)" stroke-width="1.5"';
   if (kind === 'ellipse') return `<ellipse cx="${w / 2}" cy="${h / 2}" rx="${Math.max(1, w / 2 - 1)}" ry="${Math.max(1, h / 2 - 1)}" ${st}/>`;
@@ -442,26 +591,33 @@ const els = {};
 let rafId = 0, dragView = null, gesture = null, dropHint = null, marquee = null;
 let picking = null;      // {id, target} while the second parent for topic id is chosen ("Zweites Oberthema")
 let dimOff = false;      // the switch in the top bar: greyed-out topics are shown normally for now
+let hoverBind = null;    // with the arrow or line tool: what an arrow starting here would stick to
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const w2s = (x, y) => ({ x: x * S.cam.z + S.cam.x, y: y * S.cam.z + S.cam.y });
 const s2w = (x, y) => ({ x: (x - S.cam.x) / S.cam.z, y: (y - S.cam.y) / S.cam.z });
 function render() { if (!rafId) rafId = requestAnimationFrame(draw); }
 function draw() {
   rafId = 0;
-  computeTree(); syncItems(); measure(); layoutAll(dragView); placeItems(); drawWires(); drawOverlay(); updateCtx(); syncNotes(); updateDimBtn();
+  computeTree(); syncItems(); measure(); layoutAll(dragView); placeItems(); drawWires(); drawSketchLinks(); drawOverlay(); updateCtx(); syncNotes();
+  updateDimBtn(); updateStylePanel();
 }
+// Drawn arrows and lines are items of their own (with a stacking order), other links are drawn in #wires.
 function syncItems() {
-  for (const id in els) if (!S.items[id] || S.items[id].type === 'link' || els[id]._type !== S.items[id].type) { els[id].remove(); delete els[id]; }
+  for (const id in els) {
+    const n = S.items[id];
+    if (!n || els[id]._type !== n.type || (n.type === 'link' && !isSketchLink(n))) { els[id].remove(); delete els[id]; }
+  }
   for (const id in S.items) {
-    const n = S.items[id]; if (n.type === 'link') continue;
+    const n = S.items[id]; if (n.type === 'link' && !isSketchLink(n)) continue;
     let el = els[id];
     if (!el) { el = createEl(n); els[id] = el; itemsEl.appendChild(el); }
-    updateEl(el, n);
+    if (n.type !== 'link') updateEl(el, n);
   }
 }
 function createEl(n) {
   const el = document.createElement('div');
   el._type = n.type; el.dataset.id = n.id;
+  if (n.type === 'link') { el.className = 'it lk'; el.innerHTML = '<svg aria-hidden="true"></svg>'; el._svg = el.firstChild; return el; }
   if (n.type === 'stroke') el.innerHTML = '<svg><path class="vis" fill="none" stroke-linecap="round" stroke-linejoin="round"></path><path class="hit" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"></path></svg>';
   else if (n.type === 'shape') el.innerHTML = '<svg aria-hidden="true"></svg><div class="tx"></div>';
   else if (n.type === 'image') {
@@ -487,12 +643,16 @@ function updateEl(el, n) {
     if (m && m.dim && !dimOff) cls += ' dim';
   }
   if (n.type === 'text' && !n.w) cls += ' auto';
+  if (isSketch(n)) { // a drawing: handwriting unless "normal" was chosen
+    cls += ' sk' + (n.font === 'normal' ? ' fn' : '');
+    if (n.type === 'shape') cls += ' k-' + (n.shape || 'rect') + (n.color ? ' filled' + (n.fill === 'solid' ? ' solid' : '') : '');
+  }
   if (n.type === 'image' && n.local) cls += ' uploading';
   if (editing) cls += ' editing';
   if (el.className !== cls) el.className = cls;
   const hidden = !!(m && m.hidden);
   if (el._hidden !== hidden) { el.style.display = hidden ? 'none' : ''; el._hidden = hidden; }
-  const c = n.type === 'node' ? ((m && m.color) || '#8790A3') : (n.color || '');
+  const c = n.type === 'node' ? ((m && m.color) || '#8790A3') : (inkOf(n.color) || '');
   if (el._c !== c) { if (c) el.style.setProperty('--c', c); else el.style.removeProperty('--c'); el._c = c; }
   if (n.type === 'node') { // small badge on topics that have notes; a click on it opens them
     const has = hasNote(n);
@@ -525,21 +685,26 @@ function updateEl(el, n) {
     }
   }
   if (n.type === 'shape') {
-    const key = (n.shape || 'rect') + n.w + 'x' + n.h;
+    const key = n.sketch ? [n.shape, n.w, n.h, n.color, n.stroke, n.fill, n.lw, n.line, n.rough, n.sharp, seedFor(n), isDark()].join('|') : (n.shape || 'rect') + n.w + 'x' + n.h;
     if (el._sk !== key) {
       const svg = el.firstChild; svg.setAttribute('viewBox', `0 0 ${n.w} ${n.h}`);
-      svg.innerHTML = shapeSvg(n.shape || 'rect', n.w, n.h); el._sk = key;
+      svg.innerHTML = n.sketch ? sketchShapeSvg(n) : shapeSvg(n.shape || 'rect', n.w, n.h); el._sk = key;
+    }
+    if (n.sketch) { // its text takes the line colour (the dark one on a solid light filling), and has its own size
+      const fs = (n.size || 20) + 'px', tc = n.stroke ? (n.color && n.fill === 'solid' ? n.stroke : inkOf(n.stroke)) : '';
+      if (el.style.fontSize !== fs) el.style.fontSize = fs;
+      if (el._tc !== tc) { el.style.color = tc; el._tc = tc; }
     }
   }
   if (n.type === 'text') {
     const fs = (n.size || 20) + 'px', w = n.w ? n.w + 'px' : '';
     if (el.style.fontSize !== fs) el.style.fontSize = fs;
     if (el.style.width !== w) el.style.width = w;
-    const fw = n.size >= 32 ? '700' : '500';
+    const fw = n.sketch ? '400' : n.size >= 32 ? '700' : '500';
     if (el.style.fontWeight !== fw) el.style.fontWeight = fw;
   }
   if (n.type === 'stroke') {
-    const key = n.pts.length + ':' + n.pts[0] + ':' + n.pts[n.pts.length - 1] + ':' + n.w + 'x' + n.h + (n.color || '') + n.width;
+    const key = n.pts.length + ':' + n.pts[0] + ':' + n.pts[n.pts.length - 1] + ':' + n.w + 'x' + n.h + (n.color || '') + n.width + isDark();
     if (el._sk !== key) {
       const svg = el.firstChild, pad = 10;
       svg.setAttribute('width', n.w + pad * 2); svg.setAttribute('height', n.h + pad * 2);
@@ -547,7 +712,7 @@ function updateEl(el, n) {
       svg.setAttribute('viewBox', `${-pad} ${-pad} ${n.w + pad * 2} ${n.h + pad * 2}`);
       const d = strokePath(n.pts);
       svg.children[0].setAttribute('d', d); svg.children[1].setAttribute('d', d);
-      svg.children[0].setAttribute('stroke', n.color || 'var(--ink)');
+      svg.children[0].setAttribute('stroke', inkOf(n.color) || 'var(--ink)');
       svg.children[0].setAttribute('stroke-width', n.width || 3);
       el._sk = key;
     }
@@ -570,7 +735,14 @@ function measure() {
     if (!n || el._hidden) continue;
     if (n.type === 'node' || n.type === 'text') SZ[id] = { w: el.offsetWidth, h: el.offsetHeight };
     else if (n.type === 'sticky' && S.editing !== id) fitSticky(el, n);
+    else if (n.type === 'shape' && n.sketch && S.editing === id) growShape(el, n);
   }
+}
+/** While its text is typed, a drawn shape grows downwards when the text needs more room, as in Excalidraw. */
+function growShape(el, n) {
+  const room = n.shape === 'diamond' ? 0.5 : n.shape === 'ellipse' ? 0.72 : 1;
+  const need = Math.ceil((el._tx.offsetHeight + 20) / room);
+  if (need > n.h) { n.h = need; render(); }
 }
 function placeItems() {
   for (const id in els) {
@@ -593,7 +765,7 @@ function drawWires() {
     h += `<path d="${branchPath(p, c, m.dir)}" stroke="${dim ? 'var(--link)' : m.color}" stroke-width="${m.depth === 1 ? 3 : 2}" fill="none" stroke-linecap="round"${dragging ? ' stroke-dasharray="4 6" opacity=".55"' : dim ? ' opacity=".5"' : ''}/>`;
   }
   for (const id in S.items) {
-    const l = S.items[id]; if (l.type !== 'link') continue;
+    const l = S.items[id]; if (l.type !== 'link' || isSketchLink(l)) continue;
     if (isExtra(l)) { // a Zusatz-Ast: looks like a branch of the second parent
       const x = extraWire(l); if (!x) continue;
       const pre = id === '__tmp';
@@ -624,6 +796,36 @@ function drawWires() {
   }
   wireG.innerHTML = h; labelsEl.innerHTML = lab;
 }
+/** Drawn arrows and lines: each is an item of its own, so it can lie above or below other drawings. */
+function drawSketchLinks() {
+  for (const id in els) {
+    const el = els[id], l = S.items[id];
+    if (!l || l.type !== 'link') continue;
+    const g = linkGeom(l);
+    if (el._hidden !== !g) { el.style.display = g ? '' : 'none'; el._hidden = !g; }
+    if (!g) continue;
+    const z = String(l.z || 0), sel = S.sel.has(id), lw = l.lw || 2, col = inkOf(l.color) || 'var(--ink)';
+    if (el._z !== z) { el.style.zIndex = z; el._z = z; }
+    const key = [g.d, l.arrow, col, lw, l.line, l.dash, l.rough, sel, seedFor(l)].join('|');
+    if (el._gk !== key) {
+      el._gk = key;
+      const p = sketchLinkPaths(l, g), line = lineStyle(l), da = dashList(line, lw).join(' ');
+      let h = sel ? `<path d="${g.d}" stroke="var(--accent)" stroke-width="${lw + 8}" opacity=".25" fill="none" stroke-linecap="round"/>` : '';
+      h += `<path d="${p.body}" fill="none" stroke="${col}" stroke-width="${line ? lw + 0.5 : lw}" stroke-linecap="round" stroke-linejoin="round"${da ? ` stroke-dasharray="${da}"` : ''}/>`;
+      if (p.heads) h += `<path d="${p.heads}" fill="none" stroke="${col}" stroke-width="${lw}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      if (!id.startsWith('__')) h += `<path class="hit" d="${g.d}"/>`;
+      el._svg.innerHTML = h;
+    }
+    const text = l.label && S.editing !== id ? l.label : '';
+    if (text && !el._lbl) { el._lbl = document.createElement('div'); el._lbl.className = 'lbl'; el.appendChild(el._lbl); }
+    if (!text && el._lbl) { el._lbl.remove(); el._lbl = null; el._lc = null; }
+    if (el._lbl) {
+      if (el._lbl.textContent !== text) el._lbl.textContent = text;
+      const css = `left:${r1(g.mid.x)}px;top:${r1(g.mid.y)}px;color:${col}`;
+      if (el._lc !== css) { el._lbl.style.cssText = css; el._lc = css; }
+    }
+  }
+}
 const box = (x, y, w, h, cls, extra = '') => `<div class="ov ${cls}" style="left:${r1(x)}px;top:${r1(y)}px;width:${r1(w)}px;height:${r1(h)}px"${extra}></div>`;
 const handle = (x, y, cls, data, title = '', inner = '') => `<div class="h ${cls}" data-h="${data}" style="left:${r1(x)}px;top:${r1(y)}px"${title ? ` title="${title}"` : ''}>${inner}</div>`;
 const PLUS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
@@ -641,9 +843,12 @@ function drawOverlay() {
     if (single.type === 'link') {
       const g = !isExtra(single) && linkGeom(single); // a Zusatz-Ast has no loose ends to drag
       if (g) { const a = w2s(g.A.x, g.A.y), b = w2s(g.B.x, g.B.y); h += handle(a.x, a.y, 'h-end', 'end-a', 'Endpunkt verschieben') + handle(b.x, b.y, 'h-end', 'end-b', 'Endpunkt verschieben'); }
+      if (g && single.sketch) { const m = w2s(g.mid.x, g.mid.y); h += handle(m.x, m.y, 'h-mid', 'mid', 'Ziehen zum Biegen'); }
     } else if (L[single.id] && !(M[single.id] && M[single.id].hidden)) {
       const r = L[single.id], p = w2s(r.x, r.y), W = r.w * z, H = r.h * z, cx = p.x + W / 2, cy = p.y + H / 2;
-      if (single.type === 'sticky' || single.type === 'shape' || single.type === 'text' || single.type === 'image') h += handle(p.x + W + 3, p.y + H + 3, 'h-resize', 'resize', 'Größe ändern');
+      if (single.type === 'shape' && single.sketch) { // drawings: resize from every corner
+        for (const [c, x, y] of [['nw', p.x - 3, p.y - 3], ['ne', p.x + W + 3, p.y - 3], ['sw', p.x - 3, p.y + H + 3], ['se', p.x + W + 3, p.y + H + 3]]) h += handle(x, y, 'h-resize h-' + c, 'rs-' + c, 'Größe ändern (⇧: Seitenverhältnis bleibt)');
+      } else if (single.type === 'sticky' || single.type === 'shape' || single.type === 'text' || single.type === 'image') h += handle(p.x + W + 3, p.y + H + 3, 'h-resize', 'resize', 'Größe ändern');
       if (single.type === 'node') {
         const m = M[single.id], off = single.collapsed && m.kids.length ? 52 : 26;
         if (m.depth === 0 || m.dir > 0) h += handle(p.x + W + off, cy, 'h-plus', 'plus-r', 'Unterthema hinzufügen (Tab)', PLUS);
@@ -684,9 +889,11 @@ function drawOverlay() {
     const r = L[picking.target], p = w2s(r.x, r.y);
     h += box(p.x - 4, p.y - 4, r.w * z + 8, r.h * z + 8, 'sel-box');
   }
-  if (gesture && gesture.kind === 'link' && gesture.target && L[gesture.target]) {
-    const r = L[gesture.target], p = w2s(r.x, r.y);
-    h += box(p.x - 4, p.y - 4, r.w * z + 8, r.h * z + 8, 'sel-box');
+  // what an arrow end sticks to: while drawing or dragging it, and before with the arrow or line tool
+  const bt = gesture ? (['link', 'drawlink', 'end'].includes(gesture.kind) ? gesture.target : null) : hoverBind;
+  if (bt && L[bt] && S.items[bt]) {
+    const r = L[bt], p = w2s(r.x, r.y);
+    h += box(p.x - 4, p.y - 4, r.w * z + 8, r.h * z + 8, 'sel-box bind');
   }
   overlay.innerHTML = h;
   const hint = overlay.querySelector('.drag-hint'); // keep a long hint on the screen
@@ -712,7 +919,19 @@ function setTool(t) {
   document.querySelectorAll('.tool').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   stage.className = 'tool-' + t + (spaceDown ? ' panning' : '');
   closeFlyout();
-  if (t === 'sticky' || t === 'shape') openFlyout(t);
+  if (S.mode === 'mindmap' && (t === 'sticky' || t === 'shape')) openFlyout(t);
+  if (hoverBind) { hoverBind = null; drawOverlay(); }
+  updateStylePanel();
+}
+/** Switch the tool bar between the mindmap tools and the drawing tools (Zeichen-Modus, since 1.6.0). */
+function setMode(m) {
+  m = m === 'draw' ? 'draw' : 'mindmap';
+  const changed = S.mode !== m;
+  S.mode = m; $('#tools').dataset.mode = m;
+  document.querySelectorAll('.mode').forEach(b => { const on = b.dataset.mode === m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+  if (S.boardId) lsSet('mode.' + S.boardId, m);
+  setTool('select');
+  if (changed) render();
 }
 function addChild(pid, side) {
   const p = S.items[pid]; if (!isNode(p) || S.readOnly) return;
@@ -812,7 +1031,16 @@ function deleteIds(ids) {
     delete S.items[hit.id]; attach(n, hit.a.id); moved.push(n);
     all = collect();
   }
-  for (const l of linksOf([...all])) all.add(l);
+  // A drawn arrow stays when what it sticks to is deleted: that end stays where it was, as in Excalidraw.
+  // Only an arrow that loses both ends goes too.
+  for (const lid of linksOf([...all])) {
+    const l = S.items[lid];
+    if (all.has(lid) || !isSketchLink(l)) { all.add(lid); continue; }
+    const g = linkGeom(l), aGone = !!(l.a && l.a.id && all.has(l.a.id)), bGone = !!(l.b && l.b.id && all.has(l.b.id));
+    if (!g || (aGone && bGone)) { all.add(lid); continue; }
+    if (aGone) l.a = { x: r1(g.A.x), y: r1(g.A.y) };
+    if (bGone) l.b = { x: r1(g.B.x), y: r1(g.B.y) };
+  }
   for (const id of all) delete S.items[id];
   if (moved.length) {
     tidyExtras(null, null);
@@ -838,7 +1066,10 @@ function createAt(tool, pt) {
   let n;
   if (tool === 'node') n = newItem('node', { parent: null, x: r1(pt.x - 80), y: r1(pt.y - 26), text: '' });
   else if (tool === 'sticky') n = newItem('sticky', { x: r1(pt.x - 100), y: r1(pt.y - 100), w: 200, h: 200, color: S.stickyColor, text: '' });
-  else if (tool === 'text') n = newItem('text', { x: r1(pt.x - 8), y: r1(pt.y - 16), text: '', size: 20 });
+  else if (tool === 'text') { // in the Zeichen-Modus in handwriting, with the current colour and size
+    const st = S.mode === 'draw' ? drawProps('text') : { size: 20 };
+    n = newItem('text', Object.assign({ x: r1(pt.x - 8), y: r1(pt.y - st.size * 0.8), text: '' }, st));
+  }
   else if (tool === 'shape') n = newItem('shape', { shape: S.shapeKind, x: r1(pt.x - 80), y: r1(pt.y - 55), w: 160, h: 110, color: '#A9D4FF', text: '' });
   if (!n) return;
   setTool('select');
@@ -948,7 +1179,14 @@ function copyData() {
       if (!n.color && M[id] && M[id].color) n.color = M[id].color;
       n.parent = null; delete n.side; delete n.dx; delete n.dy;
     }
-    if (n.type === 'link') for (const e of ['a', 'b']) if (n[e].id && !set.has(n[e].id)) { const r = L[n[e].id]; n[e] = r ? { x: r.x + r.w / 2, y: r.y + r.h / 2 } : { x: 0, y: 0 }; }
+    if (n.type === 'link') { // an end at an item that stays behind becomes a loose end at the same spot
+      const g = linkGeom(S.items[id]);
+      for (const e of ['a', 'b']) {
+        if (!n[e].id || set.has(n[e].id)) continue;
+        const p = g && (e === 'a' ? g.A : g.B), r = L[n[e].id];
+        n[e] = p ? { x: r1(p.x), y: r1(p.y) } : r ? { x: r.x + r.w / 2, y: r.y + r.h / 2 } : { x: 0, y: 0 };
+      }
+    }
     items.push(n);
   }
   return { app: 'ideenraum', items };
@@ -1052,8 +1290,8 @@ function startPan(e) {
 }
 function startPinch() {
   const [a, b] = [...pointers.values()];
-  if (gesture && gesture.moved && (gesture.kind === 'move' || gesture.kind === 'resize')) commit();
-  delete S.items.__tmp; delete S.items.__pen;
+  if (gesture && gesture.moved && ['move', 'resize', 'resize4', 'bend'].includes(gesture.kind)) commit();
+  delete S.items.__tmp; delete S.items.__pen; delete S.items.__draw;
   marquee = null; dragView = null; dropHint = null;
   gesture = { kind: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, m0: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, cam0: Object.assign({}, S.cam) };
   render();
@@ -1084,6 +1322,8 @@ stage.addEventListener('pointerdown', e => {
   if (e.button !== 0) return;
   const sx = e.clientX, sy = e.clientY, pt = s2w(sx, sy);
   const hEl = e.target.closest('[data-h]'), tog = e.target.closest('[data-toggle]'), itEl = e.target.closest('[data-id]');
+  // A selected hollow drawing can be grabbed anywhere inside, not only at its line
+  const itId = itEl ? itEl.dataset.id : !hEl && !tog && S.tool === 'select' && S.sel.size === 1 ? sketchShapeAt(pt, [...S.sel]) : null;
   if (picking) { // "Zweites Oberthema": the next topic tapped becomes the second parent
     const id = !hEl && !tog && itEl && itEl.dataset.id;
     if (id && isNode(S.items[id])) { e.preventDefault(); const c = picking.id; endPick(); addExtra(c, id); return; }
@@ -1098,14 +1338,19 @@ stage.addEventListener('pointerdown', e => {
     return;
   }
   if (hEl) { e.preventDefault(); onHandleDown(hEl.dataset.h, e, pt); return; }
-  if (e.pointerType === 'touch' && !itEl && S.tool === 'select') { startPan(e); return; }
+  if (e.pointerType === 'touch' && !itId && S.tool === 'select') { startPan(e); return; }
   if (!S.readOnly) {
     if (S.tool === 'pen') { startPen(e, pt); return; }
+    if (S.tool === 'arrow' || S.tool === 'line') { e.preventDefault(); startDrawLink(e, pt); return; }
+    if (DRAW_TOOLS.has(S.tool)) { e.preventDefault(); startDrawShape(e, pt); return; }
     if (S.tool === 'link') { const id = itEl && itEl.dataset.id; startLink(e, id && S.items[id] && S.items[id].type !== 'link' ? { id } : { x: r1(pt.x), y: r1(pt.y) }); return; }
+    // the text tool on a drawing's text writes into it instead of starting a new text
+    const hit = itId && S.items[itId];
+    if (S.tool === 'text' && hit && (hit.type === 'text' || (hit.type === 'shape' && hit.sketch))) { e.preventDefault(); setTool('select'); startEdit(itId); return; }
     if (['node', 'sticky', 'text', 'shape'].includes(S.tool)) { e.preventDefault(); createAt(S.tool, pt); return; }
   }
-  if (itEl) {
-    const id = itEl.dataset.id, n = S.items[id]; if (!n) return;
+  if (itId) {
+    const id = itId, n = S.items[id]; if (!n) return;
     // Shift on a branch: a click adds it to the selection, a drag detaches it as its own mindmap
     if (e.shiftKey && !S.readOnly && n.type === 'node' && !isRootNode(n)) {
       gesture = { kind: 'nodedrag', id, sx, sy, start: pt, moved: false, pid: e.pointerId, toggleOnClick: true, shift: true };
@@ -1137,10 +1382,37 @@ function onHandleDown(h, e, pt) {
     const r = L[id];
     gesture = { kind: 'resize', id, start: pt, o: { w: n.w || r.w, h: n.h || r.h }, pid: e.pointerId, moved: false };
     capture(e); render();
-  } else if (h === 'dot') startLink(e, { id });
+  } else if (h.startsWith('rs-')) { // a corner of a drawing; the opposite corner stays put
+    gesture = { kind: 'resize4', id, corner: h.slice(3), o: { x: n.x, y: n.y, w: n.w, h: n.h }, pid: e.pointerId, moved: false };
+    capture(e); render();
+  } else if (h === 'dot') { if (S.mode === 'draw' || isSketch(n)) startDrawLink(e, pt, id); else startLink(e, { id }); }
   else if (h === 'plus-r') addChild(id, 'r');
   else if (h === 'plus-l') addChild(id, 'l');
   else if (h === 'end-a' || h === 'end-b') { gesture = { kind: 'end', id, which: h.slice(-1), pid: e.pointerId }; capture(e); render(); }
+  else if (h === 'mid') { gesture = { kind: 'bend', id, pid: e.pointerId, moved: false }; capture(e); render(); }
+}
+/** Rectangle, diamond or ellipse: drawn by dragging, a click places one of a default size. */
+function startDrawShape(e, pt) {
+  S.items.__draw = Object.assign({ id: '__draw', seedId: uid(), type: 'shape', shape: S.tool, x: r1(pt.x), y: r1(pt.y), w: 1, h: 1, z: maxZ() + 1 }, drawProps('shape', S.tool));
+  gesture = { kind: 'drawshape', start: pt, sx: e.clientX, sy: e.clientY, moved: false, pid: e.pointerId };
+  capture(e); render();
+}
+function sizeDrawnShape(g, pt, e) {
+  const t = S.items.__draw; if (!t) return;
+  let dx = pt.x - g.start.x, dy = pt.y - g.start.y, x0 = g.start.x, y0 = g.start.y;
+  if (e.shiftKey) { const m = Math.max(Math.abs(dx), Math.abs(dy)); dx = (dx < 0 ? -1 : 1) * m; dy = (dy < 0 ? -1 : 1) * m; } // square, circle
+  if (e.altKey) { x0 -= dx; y0 -= dy; dx *= 2; dy *= 2; } // from the middle
+  t.x = r1(Math.min(x0, x0 + dx)); t.y = r1(Math.min(y0, y0 + dy));
+  t.w = Math.max(4, r1(Math.abs(dx))); t.h = Math.max(4, r1(Math.abs(dy)));
+}
+/** Arrow or line: drawn by dragging. An end on a shape, text or topic sticks to it and moves along with it. */
+function startDrawLink(e, pt, fromId) {
+  if (S.readOnly) return;
+  const fid = fromId || bindTarget(pt), a = fid ? { id: fid } : { x: r1(pt.x), y: r1(pt.y) };
+  const tool = fromId ? (S.tool === 'line' ? 'line' : 'arrow') : S.tool; // from the dots around a selection: an arrow
+  S.items.__tmp = Object.assign({ id: '__tmp', seedId: uid(), type: 'link', a, b: { x: pt.x, y: pt.y }, z: maxZ() + 1 }, drawProps('link', tool));
+  gesture = { kind: 'drawlink', from: a, start: pt, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, target: null, pid: e.pointerId };
+  capture(e); render();
 }
 function startLink(e, from) {
   if (S.readOnly) return;
@@ -1150,7 +1422,8 @@ function startLink(e, from) {
   capture(e); render();
 }
 function startPen(e, pt) {
-  S.items.__pen = { id: '__pen', type: 'stroke', x: pt.x, y: pt.y, w: 1, h: 1, pts: [0, 0, 0.1, 0], color: S.penColor || null, width: 3, z: maxZ() + 1 };
+  const draw = S.mode === 'draw'; // in the Zeichen-Modus the pen follows the style panel
+  S.items.__pen = { id: '__pen', type: 'stroke', x: pt.x, y: pt.y, w: 1, h: 1, pts: [0, 0, 0.1, 0], color: (draw ? S.draw.stroke : S.penColor) || null, width: draw ? PEN_W[S.draw.lw] : 3, z: maxZ() + 1 };
   gesture = { kind: 'pen', abs: [r1(pt.x), r1(pt.y)], pid: e.pointerId };
   capture(e); updatePen(gesture); render();
 }
@@ -1169,6 +1442,10 @@ window.addEventListener('pointermove', e => {
     const t = hitItem(e.clientX, e.clientY, null, n => n.type === 'node');
     const ok = t && !extraProblem(picking.id, t) ? t : null;
     if (ok !== picking.target) { picking.target = ok; drawOverlay(); }
+  }
+  if (!g && (S.tool === 'arrow' || S.tool === 'line') && e.pointerType !== 'touch') {
+    const t = stage.contains(e.target) ? bindTarget(s2w(e.clientX, e.clientY)) : null; // what an arrow starting here would stick to
+    if (t !== hoverBind) { hoverBind = t; drawOverlay(); }
   }
   if (!g || g.pid !== e.pointerId) return;
   const sx = e.clientX, sy = e.clientY, pt = s2w(sx, sy);
@@ -1204,6 +1481,35 @@ window.addEventListener('pointermove', e => {
     else if (n.type === 'shape') { n.w = r1(Math.max(40, g.o.w + dx)); n.h = r1(Math.max(30, e.shiftKey ? (g.o.w + dx) * g.o.h / g.o.w : g.o.h + dy)); }
     else if (n.type === 'text') n.w = r1(Math.max(40, g.o.w + dx));
     render();
+  } else if (g.kind === 'resize4') {
+    const n = S.items[g.id]; if (!n) return;
+    const o = g.o, c = g.corner, fx = c.includes('w') ? o.x + o.w : o.x, fy = c.includes('n') ? o.y + o.h : o.y;
+    let px = pt.x, py = pt.y;
+    if (e.shiftKey) { // keep the proportions
+      const k = Math.max(Math.abs(px - fx) / o.w, Math.abs(py - fy) / o.h);
+      px = fx + (px < fx ? -1 : 1) * o.w * k; py = fy + (py < fy ? -1 : 1) * o.h * k;
+    }
+    n.x = r1(Math.min(fx, px)); n.y = r1(Math.min(fy, py)); n.w = Math.max(4, r1(Math.abs(px - fx))); n.h = Math.max(4, r1(Math.abs(py - fy)));
+    g.moved = true; render();
+  } else if (g.kind === 'bend') { // the middle of a drawn arrow follows the pointer sideways
+    const l = S.items[g.id], geo = l && linkGeom(l); if (!geo) return;
+    const b = (pt.x - (geo.P.x + geo.Q.x) / 2) * geo.n.x + (pt.y - (geo.P.y + geo.Q.y) / 2) * geo.n.y;
+    if (Math.abs(b) < 6 / S.cam.z) delete l.bend; else l.bend = r1(b); // close to straight: straight
+    g.moved = true; render();
+  } else if (g.kind === 'drawshape') {
+    if (!g.moved && Math.hypot(sx - g.sx, sy - g.sy) < 4) return;
+    g.moved = true; sizeDrawnShape(g, pt, e); render();
+  } else if (g.kind === 'drawlink') {
+    const l = S.items.__tmp; if (!l) return;
+    g.lx = sx; g.ly = sy;
+    g.target = bindTarget(pt, g.from.id ? new Set([g.from.id]) : null);
+    if (g.target) l.b = { id: g.target };
+    else if (e.shiftKey) { // in steps of 15°
+      const r = g.from.id && L[g.from.id], s = r ? { x: r.x + r.w / 2, y: r.y + r.h / 2 } : g.from;
+      const a = Math.round(Math.atan2(pt.y - s.y, pt.x - s.x) / (Math.PI / 12)) * (Math.PI / 12), d = Math.hypot(pt.x - s.x, pt.y - s.y);
+      l.b = { x: s.x + Math.cos(a) * d, y: s.y + Math.sin(a) * d };
+    } else l.b = { x: pt.x, y: pt.y };
+    render();
   } else if (g.kind === 'extra') {
     if (!g.moved && Math.hypot(sx - g.sx, sy - g.sy) < 5) return;
     g.moved = true; g.lx = sx; g.ly = sy;
@@ -1219,7 +1525,7 @@ window.addEventListener('pointermove', e => {
   } else if (g.kind === 'end') {
     const l = S.items[g.id]; if (!l) return;
     const other = l[g.which === 'a' ? 'b' : 'a'], ex = new Set([g.id]); if (other && other.id) ex.add(other.id);
-    g.target = hitItem(sx, sy, ex, n => n.type !== 'link');
+    g.target = l.sketch ? bindTarget(pt, ex) : hitItem(sx, sy, ex, n => n.type !== 'link');
     l[g.which] = g.target ? { id: g.target } : { x: r1(pt.x), y: r1(pt.y) }; render();
   } else if (g.kind === 'pen') {
     const a = g.abs, lx = a[a.length - 2], ly = a[a.length - 1];
@@ -1280,8 +1586,27 @@ function endGesture(e) {
     else if (g.toggleOnClick) { if (S.sel.has(g.id)) S.sel.delete(g.id); else S.sel.add(g.id); }
     dragView = null; dropHint = null;
   }
-  else if (g.kind === 'resize') { if (g.moved) commit(); }
+  else if (g.kind === 'resize' || g.kind === 'resize4' || g.kind === 'bend') { if (g.moved) commit(); }
   else if (g.kind === 'end') commit();
+  else if (g.kind === 'drawshape') {
+    const t = S.items.__draw; delete S.items.__draw;
+    if (t) {
+      if (!g.moved || (t.w < 8 && t.h < 8)) { // a click: a shape of the usual size
+        const w = t.shape === 'ellipse' ? 150 : 160, h = t.shape === 'diamond' ? 110 : 100;
+        Object.assign(t, { x: r1(g.start.x - w / 2), y: r1(g.start.y - h / 2), w, h });
+      }
+      const n = Object.assign({}, t, { id: t.seedId, z: maxZ() + 1 }); delete n.seedId;
+      S.items[n.id] = n; S.sel = new Set([n.id]); commit(); setTool('select');
+    }
+  } else if (g.kind === 'drawlink') {
+    const l = S.items.__tmp; delete S.items.__tmp;
+    const far = Math.hypot(g.lx - g.sx, g.ly - g.sy) > 8;
+    if (l && (far || g.target) && !(g.from.id && g.target === g.from.id)) {
+      if (!l.b.id) l.b = { x: r1(l.b.x), y: r1(l.b.y) };
+      const n = Object.assign({}, l, { id: l.seedId, z: maxZ() + 1 }); delete n.seedId;
+      S.items[n.id] = n; S.sel = new Set([n.id]); commit(); setTool('select');
+    }
+  }
   else if (g.kind === 'extra') { delete S.items.__tmp; if (g.moved && g.target) addExtra(g.id, g.target); }
   else if (g.kind === 'link') {
     delete S.items.__tmp;
@@ -1309,9 +1634,10 @@ stage.addEventListener('dblclick', e => {
   // what is under the pointer: with pointer capture the event itself may be aimed at the stage
   const t = document.elementFromPoint(e.clientX, e.clientY) || e.target;
   if (!stage.contains(t) || t.closest('[data-h],[data-toggle],[data-note]')) return;
-  const itEl = t.closest('[data-id]');
-  if (itEl) {
-    const id = itEl.dataset.id, n = S.items[id];
+  const itEl = t.closest('[data-id]'), pt = s2w(e.clientX, e.clientY);
+  const id = itEl ? itEl.dataset.id : sketchShapeAt(pt); // inside a hollow drawing counts as on it
+  if (id) {
+    const n = S.items[id];
     if (!n || S.editing === id) return;
     // a topic opens its notes (its text: F2, typing, or the title in the panel); other items edit their text
     if (n.type === 'node') openNotes(id, { focus: lastPointer !== 'touch' && !hasNote(n) });
@@ -1319,7 +1645,8 @@ stage.addEventListener('dblclick', e => {
     else if (!S.readOnly) startEdit(id, { selectAll: true });
     return;
   }
-  if (!S.readOnly && S.tool === 'select') createAt('node', s2w(e.clientX, e.clientY));
+  // on the free canvas: a new mindmap, in the Zeichen-Modus a text, as in Excalidraw
+  if (!S.readOnly && S.tool === 'select') createAt(S.mode === 'draw' ? 'text' : 'node', pt);
 });
 
 /* ================= text editing ================= */
@@ -1378,7 +1705,7 @@ function editLabel(id) {
   if (S.editing) finishEdit();
   S.editing = id; S.sel = new Set([id]); draw();
   const p = w2s(g.mid.x, g.mid.y), inp = document.createElement('input');
-  inp.id = 'lblEdit'; inp.className = 'lbl-edit'; inp.value = l.label || ''; inp.placeholder = 'Beschriftung'; inp.maxLength = 200;
+  inp.id = 'lblEdit'; inp.className = 'lbl-edit' + (l.sketch ? ' hand' : ''); inp.value = l.label || ''; inp.placeholder = 'Beschriftung'; inp.maxLength = 200;
   inp.style.left = p.x + 'px'; inp.style.top = p.y + 'px';
   $('#app').appendChild(inp); inp.focus(); inp.select();
   let done = false;
@@ -1457,8 +1784,11 @@ window.addEventListener('keydown', e => {
     e.preventDefault(); const s = e.shiftKey ? 10 : 1;
     nudge(k === 'ArrowLeft' ? -s : k === 'ArrowRight' ? s : 0, k === 'ArrowUp' ? -s : k === 'ArrowDown' ? s : 0); return;
   }
-  const tools = { v: 'select', h: 'hand', m: 'node', n: 'sticky', t: 'text', r: 'shape', l: 'link', p: 'pen' };
-  if (!e.altKey && lower === 'b') { e.preventDefault(); pickImages(); return; }
+  // the Zeichen-Modus uses the keys of Excalidraw, numbers included
+  const tools = S.mode === 'draw'
+    ? { v: 'select', h: 'hand', r: 'rect', d: 'diamond', o: 'ellipse', a: 'arrow', l: 'line', p: 'pen', t: 'text', 1: 'select', 2: 'rect', 3: 'diamond', 4: 'ellipse', 5: 'arrow', 6: 'line', 7: 'pen', 8: 'text' }
+    : { v: 'select', h: 'hand', m: 'node', n: 'sticky', t: 'text', r: 'shape', l: 'link', p: 'pen' };
+  if (!e.altKey && (lower === 'b' || (S.mode === 'draw' && k === '9'))) { e.preventDefault(); pickImages(); return; }
   if (!e.altKey && tools[lower]) { e.preventDefault(); setTool(tools[lower]); }
 });
 window.addEventListener('keyup', e => {
@@ -1468,8 +1798,8 @@ window.addEventListener('keyup', e => {
 window.addEventListener('blur', () => { spaceDown = false; stage.classList.remove('panning', 'grabbing'); });
 function cancelGesture() {
   const g = gesture; gesture = null;
-  delete S.items.__tmp; delete S.items.__pen;
-  if (g && (g.kind === 'move' || g.kind === 'resize' || g.kind === 'end') ) {
+  delete S.items.__tmp; delete S.items.__pen; delete S.items.__draw;
+  if (g && ['move', 'resize', 'resize4', 'end', 'bend'].includes(g.kind)) {
     for (const id of Object.keys(S.items)) if (base[id] && JSON.stringify(S.items[id]) !== base[id]) S.items[id] = JSON.parse(base[id]);
   }
   marquee = null; dragView = null; dropHint = null; render();
@@ -1569,11 +1899,12 @@ function updateCtx() {
   const ids = [...S.sel].filter(id => S.items[id]);
   const show = ids.length && !S.editing && !(gesture && gesture.kind !== 'pinch') && !S.readOnly;
   if (!show) { if (!ctx.hidden) ctx.hidden = true; ctxKey = ''; return; }
-  const kindOf = n => isExtra(n) ? 'extra' : n.type; // a Zusatz-Ast gets its own buttons
+  // a Zusatz-Ast gets its own buttons; drawings get theirs, their look is set in the style panel
+  const kindOf = n => isExtra(n) ? 'extra' : styleable(n) ? 'draw' : n.type;
   const items = ids.map(id => S.items[id]), types = new Set(items.map(kindOf));
   const one = items.length === 1 ? items[0] : null, t = types.size === 1 ? kindOf(items[0]) : 'mixed';
   const moved = t === 'node' && hasOffsets(ids);
-  const key = ids.join(',') + '|' + t + '|' + items.map(n => [n.color, n.shape, n.arrow, n.style, n.dash, n.size, n.collapsed, n.anki, n.dim].join(':')).join(';') + (one && M[one.id] ? M[one.id].kids.length + ':' + M[one.id].depth : '') + (moved ? '|moved' : '') + (notes.open ? '|notes' : '') + (picking ? '|pick' : '');
+  const key = ids.join(',') + '|' + t + '|' + items.map(n => [n.color, n.shape, n.arrow, n.style, n.dash, n.size, n.collapsed, n.anki, n.dim, !!n.bend].join(':')).join(';') + (one && M[one.id] ? M[one.id].kids.length + ':' + M[one.id].depth : '') + (moved ? '|moved' : '') + (notes.open ? '|notes' : '') + (picking ? '|pick' : '');
   if (key !== ctxKey) {
     ctxKey = key; let h = '';
     if (t === 'node') {
@@ -1591,6 +1922,9 @@ function updateCtx() {
       const dim = items.every(n => n.dim);
       h += ibtn('dim', 'dim', dim ? 'Nicht mehr ausgrauen' : 'Ausgrauen: unwichtig, samt Unterthemen', dim);
       if (moved) h += ibtn('relayout', 'relayout', 'Anordnung zurücksetzen');
+    } else if (t === 'draw') {
+      if (one && one.type === 'link') { h += ibtn('label', 'label', 'Beschriftung (Doppelklick)'); if (one.bend) h += ibtn('straight', 'straight', 'Gerade machen'); }
+      else if (one && one.type === 'shape') h += ibtn('edit', 'label', 'Text hineinschreiben (Doppelklick)');
     } else if (t === 'extra') {
       if (one) h += ibtn('swap', 'swap', 'Zum Hauptast machen: Das Thema wandert hierher');
     } else if (t === 'image') {
@@ -1637,6 +1971,8 @@ ctx.addEventListener('click', e => {
   else if (act === 'style') { for (const n of items) { if (n.style === 'straight') delete n.style; else n.style = 'straight'; } }
   else if (act === 'dash') { const on = !items.every(n => n.dash); for (const n of items) { if (on) n.dash = true; else delete n.dash; } }
   else if (act === 'label') { editLabel(ids[0]); return; }
+  else if (act === 'straight') { for (const n of items) delete n.bend; }
+  else if (act === 'edit') { startEdit(ids[0], { selectAll: true }); return; }
   else if (act === 'child') { addChild(ids[0]); return; }
   else if (act === 'extra') { if (picking) endPick(); else startPick(ids[0]); return; }
   else if (act === 'swap') { swapExtra(items[0]); return; }
@@ -1678,6 +2014,121 @@ flyout.addEventListener('click', e => {
   if (kind === 'shape') S.shapeKind = v;
   if (kind === 'pen') S.penColor = v || null;
   openFlyout(S.tool);
+});
+
+/* ================= style panel (Zeichen-Modus, since 1.6.0) ================= */
+// Like the panel in Excalidraw: shows the look of the selected drawings, or of the next one while a drawing
+// tool is on. A change applies to the selection and becomes the style of the next drawing as well.
+const stylePanel = $('#stylePanel');
+let styleKey = '', styleCollapsed = lsGet('styleCollapsed');
+if (typeof styleCollapsed !== 'boolean') styleCollapsed = innerWidth <= 640; // phones: folded until asked for
+const STYLE_PROPS = ['stroke', 'bg', 'fill', 'lw', 'line', 'rough', 'sharp', 'arrow', 'font', 'size'];
+const MIXED = '*';
+const styleTargets = () => [...S.sel].map(id => S.items[id]).filter(n => n && !n.id.startsWith('__') && styleable(n));
+/** What the active drawing tool would make, as a pretend item, so the panel can show its style. */
+function toolItem(t) {
+  if (t === 'rect' || t === 'diamond' || t === 'ellipse') return Object.assign({ type: 'shape', shape: t }, drawProps('shape', t));
+  if (t === 'arrow' || t === 'line') return Object.assign({ type: 'link', noHeads: t === 'line' }, drawProps('link', t));
+  if (t === 'text') return Object.assign({ type: 'text' }, drawProps('text'));
+  if (t === 'pen') return { type: 'stroke', color: S.draw.stroke, width: PEN_W[S.draw.lw] };
+  return null;
+}
+/** A style setting of an item, or undefined when the item has no such setting. */
+function styleValue(n, prop) {
+  const t = n.type, shape = t === 'shape', link = t === 'link', text = t === 'text';
+  if (prop === 'stroke') return (shape ? n.stroke : n.color) || null;
+  if (prop === 'bg') return shape ? n.color || null : undefined;
+  if (prop === 'fill') return shape && n.color ? n.fill || 'hatch' : undefined;
+  if (prop === 'lw') return shape || link ? n.lw || 2 : t === 'stroke' ? ((n.width || 3) <= 2 ? 1 : (n.width || 3) <= 4 ? 2 : 4) : undefined;
+  if (prop === 'line') return shape || link ? lineStyle(n) : undefined;
+  if (prop === 'rough') return shape || link ? n.rough ?? 1 : undefined;
+  if (prop === 'sharp') return shape && (n.shape || 'rect') === 'rect' ? !!n.sharp : undefined;
+  if (prop === 'arrow') return link && !n.noHeads ? n.arrow || 'end' : undefined;
+  if (prop === 'font') return shape || text ? n.font || 'hand' : undefined;
+  if (prop === 'size') return shape || text ? n.size || 20 : undefined;
+  return undefined;
+}
+function setStyle(n, prop, v) {
+  const t = n.type, shape = t === 'shape', link = t === 'link', text = t === 'text';
+  const put = (k, val, plain) => { if (val === null || val === plain || val === false) delete n[k]; else n[k] = val; };
+  if (prop === 'stroke') put(shape ? 'stroke' : 'color', v, null);
+  else if (prop === 'bg') { if (shape) put('color', v, null); }
+  else if (prop === 'fill') { if (shape) put('fill', v, 'hatch'); }
+  else if (prop === 'lw') { if (shape || link) put('lw', v, 2); else if (t === 'stroke') n.width = PEN_W[v] || 3; }
+  else if (prop === 'line') { if (shape || link) { put('line', v, null); delete n.dash; } }
+  else if (prop === 'rough') { if (shape || link) put('rough', v, 1); }
+  else if (prop === 'sharp') { if (shape && (n.shape || 'rect') === 'rect') put('sharp', v, false); }
+  else if (prop === 'arrow') { if (link) n.arrow = v; }
+  else if (prop === 'font') { if (shape || text) put('font', v, 'hand'); }
+  else if (prop === 'size') { if (text) n.size = v; else if (shape) put('size', v, 20); }
+}
+function applyStyle(prop, v) {
+  const noHeads = prop === 'arrow' && v === 'none'; // only for the selection: the arrow tool keeps making arrows
+  if (!DRAW_OK[prop] || !(DRAW_OK[prop](v) || noHeads)) return;
+  if (!noHeads) { S.draw[prop] = v; lsSet('draw', S.draw); }
+  const targets = styleTargets();
+  for (const n of targets) setStyle(n, prop, v);
+  if (targets.length) commit();
+  render();
+}
+const STYLE_IC = (() => {
+  const s = (body, w = 1.8) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+  const box = '<rect x="4" y="4" width="16" height="16" rx="3"/>', hatch = '<path d="M4.5 11.5l7-7M4.5 18.5l14-14M11.5 19.5l8-8" stroke-width="1.2"/>';
+  return {
+    hatch: s(box + hatch), cross: s(box + hatch + '<path d="M12.5 4.5l7 7M5.5 4.5l14 14M4.5 11.5l8 8" stroke-width="1.2"/>'),
+    solid: s('<rect x="4" y="4" width="16" height="16" rx="3" fill="currentColor"/>'),
+    lw1: s('<path d="M5 12h14"/>', 1.2), lw2: s('<path d="M5 12h14"/>', 2.6), lw4: s('<path d="M5 12h14"/>', 4.8),
+    solidLine: s('<path d="M4 12h16"/>', 2), dash: s('<path d="M4 12h16" stroke-dasharray="4.5 3.5"/>', 2), dot: s('<path d="M4.5 12h15" stroke-dasharray="0.01 4.4"/>', 2.8),
+    rough0: s('<path d="M4 17C9 16 14 11 20 7"/>'), rough1: s('<path d="M4 17c3-.8 5-2.6 7.5-4.6S16.5 8.6 20 7.6M4.6 16c3.4-.4 5.4-3.2 8-4.8s4.6-3 7-3.6" stroke-width="1.3"/>'),
+    rough2: s('<path d="M4 17.5c1.7-2.6 2.6.6 4.2-2.2s2.4.4 4-2.4 2.4.2 4-2.4 2.2 0 3.8-2.5"/>', 1.6),
+    round: s('<path d="M6 19v-6.5A6.5 6.5 0 0 1 12.5 6H19"/>', 2), sharp: s('<path d="M6 19V6h13"/>', 2),
+    chevron: s('<path d="m7 10 5 5 5-5"/>', 2),
+  };
+})();
+function updateStylePanel() {
+  const live = !!S.boardId && !S.readOnly;
+  const targets = live ? styleTargets() : [];
+  const tool = !targets.length && live && S.mode === 'draw' ? toolItem(S.tool) : null;
+  const items = targets.length ? targets : tool ? [tool] : [];
+  if (!items.length) { if (!stylePanel.hidden) stylePanel.hidden = true; styleKey = ''; return; }
+  const vals = {};
+  for (const p of STYLE_PROPS) {
+    let v;
+    for (const n of items) { const x = styleValue(n, p); if (x === undefined) continue; if (v === undefined) v = x; else if (v !== x) { v = MIXED; break; } }
+    vals[p] = v;
+  }
+  if (stylePanel.hidden) stylePanel.hidden = false;
+  const key = JSON.stringify([styleCollapsed, STYLE_PROPS.map(p => (vals[p] === undefined ? '-' : vals[p]))]);
+  if (key === styleKey) return;
+  styleKey = key;
+  const on = (p, v) => vals[p] === v;
+  const attrs = (p, v, title) => `data-st="${p}" data-v='${JSON.stringify(v)}' title="${title}" aria-label="${title}" aria-pressed="${on(p, v)}"`;
+  const opt = (p, v, icon, title) => `<button class="btn st-o${on(p, v) ? ' on' : ''}" ${attrs(p, v, title)}>${icon}</button>`;
+  const sw = (p, v, c, title, cls = '') => `<button class="sw${cls}${on(p, v) ? ' on' : ''}" style="--c:${c}" ${attrs(p, v, title)}></button>`;
+  const sec = (p, title, body) => (vals[p] === undefined ? '' : `<div class="st-sec"><div class="st-h">${title}</div><div class="st-row">${body}</div></div>`);
+  stylePanel.classList.toggle('collapsed', styleCollapsed);
+  let h = `<button class="st-head" type="button" data-stt="1" aria-expanded="${!styleCollapsed}" title="${styleCollapsed ? 'Stil aufklappen' : 'Stil einklappen'}"><span>Stil</span>${STYLE_IC.chevron}</button>`;
+  if (!styleCollapsed) {
+    h += sec('stroke', 'Strich', sw('stroke', null, 'var(--ink)', 'Standard') + INK.map((c, i) => sw('stroke', c, inkOf(c), INK_NAMES[i])).join(''));
+    h += sec('bg', 'Hintergrund', sw('bg', null, 'var(--surface)', 'Kein Hintergrund', ' none') + BG.map((c, i) => sw('bg', c, c, BG_NAMES[i])).join(''));
+    h += sec('fill', 'Füllung', opt('fill', 'hatch', STYLE_IC.hatch, 'Schraffiert') + opt('fill', 'cross', STYLE_IC.cross, 'Kreuzschraffiert') + opt('fill', 'solid', STYLE_IC.solid, 'Voll'));
+    h += sec('lw', 'Strichstärke', opt('lw', 1, STYLE_IC.lw1, 'Dünn') + opt('lw', 2, STYLE_IC.lw2, 'Mittel') + opt('lw', 4, STYLE_IC.lw4, 'Dick'));
+    h += sec('line', 'Strichart', opt('line', null, STYLE_IC.solidLine, 'Durchgezogen') + opt('line', 'dash', STYLE_IC.dash, 'Gestrichelt') + opt('line', 'dot', STYLE_IC.dot, 'Gepunktet'));
+    h += sec('rough', 'Linienführung', opt('rough', 0, STYLE_IC.rough0, 'Sauber') + opt('rough', 1, STYLE_IC.rough1, 'Skizzenhaft') + opt('rough', 2, STYLE_IC.rough2, 'Sehr skizzenhaft'));
+    h += sec('sharp', 'Ecken', opt('sharp', false, STYLE_IC.round, 'Rund') + opt('sharp', true, STYLE_IC.sharp, 'Spitz'));
+    h += sec('arrow', 'Pfeilspitzen', opt('arrow', 'none', IC.arrowNone, 'Keine') + opt('arrow', 'end', IC.arrowEnd, 'Am Ende') + opt('arrow', 'both', IC.arrowBoth, 'An beiden Enden'));
+    h += sec('font', 'Schrift', opt('font', 'hand', '<span class="st-aa hand">Aa</span>', 'Handschrift') + opt('font', 'normal', '<span class="st-aa">Aa</span>', 'Normal'));
+    h += sec('size', 'Schriftgröße', [[16, 'S', 'Klein'], [20, 'M', 'Mittel'], [28, 'L', 'Groß'], [36, 'XL', 'Sehr groß']].map(([v, l, t]) => opt('size', v, l, t)).join(''));
+  }
+  stylePanel.innerHTML = h;
+}
+stylePanel.addEventListener('pointerdown', e => e.stopPropagation());
+stylePanel.addEventListener('click', e => {
+  if (e.target.closest('[data-stt]')) { styleCollapsed = !styleCollapsed; lsSet('styleCollapsed', styleCollapsed); updateStylePanel(); return; }
+  const b = e.target.closest('[data-st]'); if (!b || S.readOnly) return;
+  let v; try { v = JSON.parse(b.dataset.v); } catch (err) { return; }
+  applyStyle(b.dataset.st, v);
+  stage.focus({ preventScroll: true });
 });
 
 /* ================= pictures ================= */
@@ -2278,6 +2729,7 @@ async function openBoard(id, opts = {}) {
   const seq = ++loadSeq;
   clearCanvas();
   S.boardId = id; lsSet('last', id);
+  setMode(lsGet('mode.' + id)); // each board remembers whether it was last used for mindmaps or for drawing
   $('#empty').hidden = true; updateBoardName(); render();
   const cam = lsGet('cam.' + id);
   let b;
@@ -2527,21 +2979,50 @@ function wrapLines(c, text, maxW) {
   }
   return out;
 }
-function drawText(c, text, box, font, color, lh, align) {
+function drawText(c, text, box, font, color, lh, align, halo) {
   c.font = font; c.fillStyle = color; c.textBaseline = 'middle'; c.textAlign = align === 'left' ? 'left' : 'center';
   const lines = wrapLines(c, text, box.w * 1.04 + 4), fs = parseFloat(font.match(/(\d+(\.\d+)?)px/)[1]), lineH = fs * lh;
   let y = box.y + box.h / 2 - (lines.length * lineH) / 2 + lineH / 2;
   const x = align === 'left' ? box.x : box.x + box.w / 2;
-  for (const ln of lines) { c.fillText(ln, x, y); y += lineH; }
+  if (halo) { c.strokeStyle = halo; c.lineWidth = 5; c.lineJoin = 'round'; } // a rim in the background colour, e.g. over hatching
+  for (const ln of lines) { if (halo) c.strokeText(ln, x, y); c.fillText(ln, x, y); y += lineH; }
+}
+/** Width for the text inside a drawn shape: the middle of a diamond or an ellipse has less room. Same as in the CSS. */
+const sketchTextWidth = (kind, w) => (w - 24) * (kind === 'diamond' ? 0.6 : kind === 'ellipse' ? 0.8 : 1);
+function pngSketchShape(c, n, r, T, font) {
+  const kind = n.shape || 'rect', lw = n.lw || 2, fill = n.color ? n.fill || 'hatch' : '';
+  const p = shapePaths(kind, r.w, r.h, { seed: seedFor(n), rough: n.rough ?? 1, lw, fill, sharp: !!n.sharp, dashed: !!n.line });
+  c.save(); c.translate(r.x, r.y);
+  if (p.fill) { c.fillStyle = n.color; c.fill(new Path2D(p.fill)); }
+  if (p.hatch) { c.strokeStyle = n.color; c.lineWidth = Math.max(1, lw * 0.6); c.stroke(new Path2D(p.hatch)); }
+  c.strokeStyle = inkOf(n.stroke) || T.ink; c.lineWidth = n.line ? lw + 0.5 : lw; c.setLineDash(dashList(n.line, lw));
+  c.stroke(new Path2D(p.outline)); c.setLineDash([]); c.restore();
+  if (!n.text) return;
+  const tw = sketchTextWidth(kind, r.w);
+  drawText(c, n.text, { x: r.x + (r.w - tw) / 2, y: r.y + 10, w: tw, h: r.h - 20 }, `400 ${n.size || 20}px ${font}`,
+    n.stroke ? (fill === 'solid' ? n.stroke : inkOf(n.stroke)) : fill === 'solid' ? T.sticky : T.ink, 1.25, 'center', fill === 'hatch' || fill === 'cross' ? T.canvas : null);
+}
+function pngSketchLink(c, l, T, hand) {
+  const g = linkGeom(l); if (!g) return;
+  const p = sketchLinkPaths(l, g), lw = l.lw || 2, col = inkOf(l.color) || T.ink, line = lineStyle(l);
+  c.strokeStyle = col; c.lineWidth = line ? lw + 0.5 : lw; c.setLineDash(dashList(line, lw));
+  c.stroke(new Path2D(p.body)); c.setLineDash([]);
+  if (p.heads) { c.lineWidth = lw; c.stroke(new Path2D(p.heads)); }
+  if (!l.label) return;
+  c.font = `400 18px ${hand}`; const tw = c.measureText(l.label).width;
+  c.fillStyle = T.canvas; c.beginPath(); c.roundRect(g.mid.x - tw / 2 - 6, g.mid.y - 13, tw + 12, 26, 5); c.fill();
+  c.fillStyle = col; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(l.label, g.mid.x, g.mid.y);
 }
 async function exportPNG() {
   if (!S.boardId) return;
   finishEdit(); computeTree(); measure(); layoutAll();
   const b = contentBounds(); if (!b) { toast('Das Board ist noch leer.'); return; }
-  try { await document.fonts.ready; } catch (e) {}
   const cs = getComputedStyle(document.documentElement), tok = n => cs.getPropertyValue(n).trim();
   const T = { canvas: tok('--canvas'), surface: tok('--surface'), ink: tok('--ink'), link: tok('--link'), rootBg: tok('--root-bg'), rootFg: tok('--root-fg'), sticky: tok('--sticky-ink') };
-  const ui = tok('--font-ui'), disp = tok('--font-display');
+  const ui = tok('--font-ui'), disp = tok('--font-display'), hand = tok('--font-hand');
+  // the handwriting is only loaded once something uses it: make sure it is there before drawing
+  if (Object.values(S.items).some(isSketch)) { try { await document.fonts.load(`400 20px ${hand}`); } catch (e) {} }
+  try { await document.fonts.ready; } catch (e) {}
   const pad = 56, W = Math.ceil(b.w + pad * 2), H = Math.ceil(b.h + pad * 2);
   const scale = Math.min(2, 12000 / Math.max(W, H), Math.sqrt(1.4e8 / (W * H)));
   const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(W * scale)); cv.height = Math.max(1, Math.round(H * scale));
@@ -2563,7 +3044,7 @@ async function exportPNG() {
   c.globalAlpha = 1;
   const lab = [];
   for (const id in S.items) {
-    const l = S.items[id]; if (l.type !== 'link' || id.startsWith('__') || isExtra(l)) continue;
+    const l = S.items[id]; if (l.type !== 'link' || id.startsWith('__') || isExtra(l) || isSketchLink(l)) continue;
     const g = linkGeom(l); if (!g) continue;
     const col = l.color || T.link, w = l.width || 2;
     c.strokeStyle = col; c.fillStyle = col; c.lineWidth = w; c.setLineDash(l.dash ? [7, 6] : []);
@@ -2578,7 +3059,8 @@ async function exportPNG() {
     c.fillStyle = T.canvas; c.beginPath(); c.roundRect(p.x - tw / 2 - 6, p.y - 11, tw + 12, 22, 5); c.fill();
     c.fillStyle = T.ink; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, p.x, p.y);
   }
-  const order = Object.values(S.items).filter(n => n.type !== 'link' && !n.id.startsWith('__') && L[n.id] && !(M[n.id] && M[n.id].hidden))
+  // drawn arrows take their place in the stacking order, like on the screen
+  const order = Object.values(S.items).filter(n => !n.id.startsWith('__') && (n.type === 'link' ? isSketchLink(n) : L[n.id] && !(M[n.id] && M[n.id].hidden)))
     .sort((a, b2) => (a.type === 'node' ? 1e5 : 0) + (a.z || 0) - ((b2.type === 'node' ? 1e5 : 0) + (b2.z || 0)));
   const pics = {};
   await Promise.all(order.filter(n => n.type === 'image' && n.src).map(async n => {
@@ -2589,7 +3071,9 @@ async function exportPNG() {
   const ankiImg = order.some(n => n.type === 'node' && n.anki) ? await preloadImage('anki.svg') : null;
   for (const n of order) {
     const r = L[n.id];
-    if (n.type === 'image') {
+    if (n.type === 'link') pngSketchLink(c, n, T, hand);
+    else if (n.type === 'shape' && n.sketch) pngSketchShape(c, n, r, T, n.font === 'normal' ? ui : hand);
+    else if (n.type === 'image') {
       if (pics[n.src]) c.drawImage(pics[n.src], r.x, r.y, r.w, r.h);
       else { c.fillStyle = T.surface; c.fillRect(r.x, r.y, r.w, r.h); c.strokeStyle = T.link; c.lineWidth = 1.5; c.setLineDash([6, 5]); c.strokeRect(r.x, r.y, r.w, r.h); c.setLineDash([]); }
     } else if (n.type === 'sticky') {
@@ -2606,10 +3090,10 @@ async function exportPNG() {
       const inset = n.shape === 'diamond' ? r.w * 0.2 : n.shape === 'ellipse' ? r.w * 0.12 : 16;
       drawText(c, n.text || '', { x: r.x + inset, y: r.y + 12, w: r.w - inset * 2, h: r.h - 24 }, `500 15px ${ui}`, T.sticky, 1.3);
     } else if (n.type === 'text') {
-      const fs = n.size || 20, wt = fs >= 32 ? 700 : 500;
-      drawText(c, n.text || '', { x: r.x + 4, y: r.y + 2, w: n.w ? r.w - 8 : Infinity, h: r.h - 4 }, `${wt} ${fs}px ${ui}`, n.color || T.ink, 1.3, 'left');
+      const fs = n.size || 20, wt = n.sketch ? 400 : fs >= 32 ? 700 : 500, fam = n.sketch && n.font !== 'normal' ? hand : ui;
+      drawText(c, n.text || '', { x: r.x + 4, y: r.y + 2, w: n.w ? r.w - 8 : Infinity, h: r.h - 4 }, `${wt} ${fs}px ${fam}`, inkOf(n.color) || T.ink, 1.3, 'left');
     } else if (n.type === 'stroke') {
-      c.save(); c.translate(n.x, n.y); c.strokeStyle = n.color || T.ink; c.lineWidth = n.width || 3; c.stroke(new Path2D(strokePath(n.pts))); c.restore();
+      c.save(); c.translate(n.x, n.y); c.strokeStyle = inkOf(n.color) || T.ink; c.lineWidth = n.width || 3; c.stroke(new Path2D(strokePath(n.pts))); c.restore();
     } else if (n.type === 'node') {
       const dim = greyed(n.id), m = M[n.id] || { depth: 0 }, col = dim ? '#8790A3' : m.color || '#8790A3';
       c.save(); if (dim) c.globalAlpha = 0.42;
@@ -2660,13 +3144,20 @@ function sampleItems() {
 /* ================= UI wiring & boot ================= */
 function toggleHelp() { const h = $('#help'); h.hidden = !h.hidden; closeMenus(); }
 const tip = document.createElement('div'); tip.className = 'tip'; tip.hidden = true; $('#app').appendChild(tip);
-document.querySelectorAll('.tool').forEach(b => {
+document.querySelectorAll('.tool, .mode').forEach(b => {
   b.addEventListener('click', () => {
     if (b.dataset.act === 'image') { pickImages(); return; }
-    setTool(b.dataset.tool); stage.focus({ preventScroll: true });
+    if (b.dataset.mode) {
+      setMode(b.dataset.mode);
+      if (S.mode === 'draw' && !lsGet('drawHint')) { // once: how it works
+        lsSet('drawHint', true);
+        toast('Zeichen-Modus: Formen und Pfeile aufziehen. Pfeile haften an Formen und Themen. Doppelklick auf die Fläche schreibt Text.', 7000);
+      }
+    } else setTool(b.dataset.tool);
+    stage.focus({ preventScroll: true });
   });
   b.addEventListener('pointerenter', () => {
-    tip.innerHTML = `${esc(b.dataset.tip)}<kbd>${b.dataset.key}</kbd>`; tip.hidden = false;
+    tip.innerHTML = esc(b.dataset.tip) + (b.dataset.key ? `<kbd>${b.dataset.key}</kbd>` : ''); tip.hidden = false;
     const r = b.getBoundingClientRect(); tip.style.left = r.right + 10 + 'px'; tip.style.top = r.top + r.height / 2 - tip.offsetHeight / 2 + 'px';
   });
   b.addEventListener('pointerleave', () => { tip.hidden = true; });
@@ -2686,6 +3177,7 @@ $('#exportBtn').addEventListener('click', e => openMenu('#exportMenu', e.current
 $('#emptyNew').addEventListener('click', newBlankBoard);
 $('#emptySample').addEventListener('click', () => createBoard(nextName('Beispiel: Sommerfest'), sampleItems()));
 addEventListener('resize', () => { measureNotes(); applyCam(); render(); });
+darkMQ.addEventListener('change', () => { styleKey = ''; render(); }); // drawings show their colours for the new look
 addEventListener('beforeunload', e => {
   if (Server.pending()) { Server.flush(); e.preventDefault(); e.returnValue = ''; }
 });

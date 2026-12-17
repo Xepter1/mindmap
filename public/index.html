@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Figtree:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Figtree:wght@400;500;600;700&family=Kalam&display=swap">
 <link rel="stylesheet" href="styles.css">
 <script type="module" src="app.js"></script>
 </head>
@@ -62,7 +62,16 @@
     </button>
   </div>
 
-  <nav class="panel tools" id="tools" aria-label="Werkzeuge">
+  <nav class="panel tools" id="tools" data-mode="mindmap" aria-label="Werkzeuge">
+    <div class="modes" role="group" aria-label="Modus">
+      <button class="mode on" data-mode="mindmap" data-tip="Mindmap-Werkzeuge" aria-label="Mindmap-Werkzeuge" aria-pressed="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="9.5" width="7" height="5" rx="1.8"/><rect x="15" y="3.5" width="6" height="4" rx="1.5"/><rect x="15" y="16.5" width="6" height="4" rx="1.5"/><path d="M10 12c3 0 2-6.5 5-6.5M10 12c3 0 2 6.5 5 6.5"/></svg>
+      </button>
+      <button class="mode" data-mode="draw" data-tip="Zeichen-Werkzeuge (wie Excalidraw)" aria-label="Zeichen-Werkzeuge" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 19.5c2-.2 3-2.6 5-2.6s2.4 2.4 4.6 2.4"/><path d="m13.5 13.5 6.4-6.4a1.9 1.9 0 0 0-2.7-2.7l-6.4 6.4-.9 3.6Z"/></svg>
+      </button>
+    </div>
+    <div class="sep"></div>
     <button class="tool on" data-tool="select" data-tip="Auswählen" data-key="V" aria-label="Auswählen">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M5 3.5 18.5 10l-6 1.6-2.7 5.9Z"/></svg>
     </button>
@@ -70,23 +79,44 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11"/><path d="M11 10.5v-6a1.5 1.5 0 0 1 3 0v6"/><path d="M14 10.5V6a1.5 1.5 0 0 1 3 0v7.5"/><path d="M8 12.5 6.6 11a1.6 1.6 0 0 0-2.4 2.1l3.3 4.6A6 6 0 0 0 12.4 20h.6a5 5 0 0 0 5-5v-1.5"/></svg>
     </button>
     <div class="sep"></div>
-    <button class="tool" data-tool="node" data-tip="Mindmap" data-key="M" aria-label="Mindmap">
+    <button class="tool" data-tool="node" data-m="mindmap" data-tip="Mindmap" data-key="M" aria-label="Mindmap">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="9.5" width="7" height="5" rx="1.8"/><rect x="15" y="3.5" width="6" height="4" rx="1.5"/><rect x="15" y="16.5" width="6" height="4" rx="1.5"/><path d="M10 12c3 0 2-6.5 5-6.5M10 12c3 0 2 6.5 5 6.5"/></svg>
     </button>
-    <button class="tool" data-tool="sticky" data-tip="Haftnotiz" data-key="N" aria-label="Haftnotiz">
+    <button class="tool" data-tool="sticky" data-m="mindmap" data-tip="Haftnotiz" data-key="N" aria-label="Haftnotiz">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 4h16v10l-6 6H4Z"/><path d="M14 20v-6h6"/></svg>
     </button>
-    <button class="tool" data-tool="text" data-tip="Text" data-key="T" aria-label="Text">
+    <button class="tool" data-tool="text" data-m="mindmap" data-tip="Text" data-key="T" aria-label="Text">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 6V4.5h14V6"/><path d="M12 4.5v15"/><path d="M9 19.5h6"/></svg>
     </button>
-    <button class="tool" data-tool="shape" data-tip="Form" data-key="R" aria-label="Form">
+    <button class="tool" data-tool="shape" data-m="mindmap" data-tip="Form" data-key="R" aria-label="Form">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="3.5" width="10" height="10" rx="1.5"/><circle cx="15.5" cy="15.5" r="5"/></svg>
     </button>
-    <button class="tool" data-tool="link" data-tip="Verbindung" data-key="L" aria-label="Verbindung">
+    <button class="tool" data-tool="link" data-m="mindmap" data-tip="Verbindung" data-key="L" aria-label="Verbindung">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 19.5C10 19 12 6 19 5"/><path d="m14.5 3.8 4.7 1.1-2.2 4.3"/></svg>
     </button>
-    <button class="tool" data-tool="pen" data-tip="Stift" data-key="P" aria-label="Stift">
+    <button class="tool" data-tool="pen" data-m="mindmap" data-tip="Stift" data-key="P" aria-label="Stift">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.5 18.5 9.5"/><path d="M4 20l1-4.5L16 4.5a2 2 0 0 1 3 0l.5.5a2 2 0 0 1 0 3L8.5 19Z"/></svg>
+    </button>
+    <button class="tool" data-tool="rect" data-m="draw" data-tip="Rechteck" data-key="R" aria-label="Rechteck">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/></svg>
+    </button>
+    <button class="tool" data-tool="diamond" data-m="draw" data-tip="Raute" data-key="D" aria-label="Raute">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3 21 12 12 21 3 12Z"/></svg>
+    </button>
+    <button class="tool" data-tool="ellipse" data-m="draw" data-tip="Ellipse" data-key="O" aria-label="Ellipse">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="12" rx="9" ry="7.5"/></svg>
+    </button>
+    <button class="tool" data-tool="arrow" data-m="draw" data-tip="Pfeil" data-key="A" aria-label="Pfeil">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 19.5 19 5M10.5 5H19v8.5"/></svg>
+    </button>
+    <button class="tool" data-tool="line" data-m="draw" data-tip="Linie" data-key="L" aria-label="Linie">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4.5 19.5 19.5 4.5"/></svg>
+    </button>
+    <button class="tool" data-tool="pen" data-m="draw" data-tip="Stift" data-key="P" aria-label="Stift">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.5 18.5 9.5"/><path d="M4 20l1-4.5L16 4.5a2 2 0 0 1 3 0l.5.5a2 2 0 0 1 0 3L8.5 19Z"/></svg>
+    </button>
+    <button class="tool" data-tool="text" data-m="draw" data-tip="Text" data-key="T" aria-label="Text">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 6V4.5h14V6"/><path d="M12 4.5v15"/><path d="M9 19.5h6"/></svg>
     </button>
     <div class="sep"></div>
     <button class="tool" data-act="image" data-tip="Bild einfügen" data-key="B" aria-label="Bild einfügen">
@@ -110,6 +140,7 @@
 
   <div class="panel ctxbar" id="ctx" hidden></div>
   <div class="panel flyout" id="flyout" hidden></div>
+  <div class="panel stylep" id="stylePanel" hidden role="toolbar" aria-label="Stil"></div>
   <div class="panel pickbar" id="pickbar" hidden><span id="pickText"></span><button class="btn" id="pickCancel" type="button">Abbrechen</button></div>
 
   <aside class="panel notes" id="notes" hidden aria-label="Notizen">
@@ -141,6 +172,7 @@
     </button>
     <h2>So funktioniert Ideenraum</h2>
     <p>Doppelklick auf eine freie Stelle startet eine neue Mindmap. Mit <kbd>Tab</kbd> und <kbd>Enter</kbd> baust du sie Ast für Ast aus, ohne die Maus anzufassen. Ein Doppelklick auf ein Thema öffnet rechts seine Notizen, etwa für einen Ablauf. Bilder fügst du mit <kbd>⌘</kbd> <kbd>V</kbd> ein oder ziehst sie auf die Fläche oder in die Notizen.</p>
+    <p>Oben in der Werkzeugleiste schaltest du zwischen Mindmap und Zeichnen um. Im Zeichen-Modus ziehst du Formen und Pfeile auf wie in Excalidraw, alles in Handschrift-Optik. Daneben stellst du Farben, Füllung und Strich ein.</p>
     <dl>
       <dt><kbd>Tab</kbd></dt><dd>Unterthema zum ausgewählten Knoten</dd>
       <dt><kbd>Enter</kbd></dt><dd>Geschwister-Thema (beim Bearbeiten: fertig)</dd>
@@ -167,6 +199,16 @@
       <dt><kbd>Entf</kbd></dt><dd>Auswahl löschen (Knoten samt Unterthemen)</dd>
       <dt>V H M N T R L P B</dt><dd>Werkzeuge: Auswählen, Verschieben, Mindmap, Haftnotiz, Text, Form, Verbindung, Stift, Bild</dd>
       <dt>Text einfügen</dt><dd>Mehrzeiliger Text bei ausgewähltem Knoten wird zu Unterthemen</dd>
+    </dl>
+    <h3>Zeichen-Modus</h3>
+    <dl>
+      <dt>R D O A L P T B</dt><dd>Rechteck, Raute, Ellipse, Pfeil, Linie, Stift, Text, Bild (oder <kbd>2</kbd> bis <kbd>9</kbd>, <kbd>1</kbd> ist Auswählen)</dd>
+      <dt>Ziehen</dt><dd>Form oder Pfeil aufziehen. Ein Klick setzt eine Form in normaler Größe</dd>
+      <dt><kbd>⇧</kbd> beim Ziehen</dt><dd>Quadrat oder Kreis, Pfeile in 15°-Schritten. <kbd>⌥</kbd>: Form von der Mitte aus</dd>
+      <dt>Pfeile andocken</dt><dd>Beginnt oder endet ein Pfeil auf einer Form, einem Text oder einem Thema, wandert er beim Verschieben mit</dd>
+      <dt>Pfeil biegen</dt><dd>Den Punkt in der Mitte eines ausgewählten Pfeils zur Seite ziehen</dd>
+      <dt>Doppelklick</dt><dd>Auf die Fläche: Text schreiben. In eine Form: Text hineinschreiben. Auf einen Pfeil: Beschriftung</dd>
+      <dt>Stil</dt><dd>Strich- und Hintergrundfarbe, Füllung, Strichstärke und -art, Linienführung, Schrift. Gilt für die Auswahl und alles, was du danach zeichnest</dd>
     </dl>
     <div class="help-foot"><span id="appVersion"></span><button class="btn" id="logoutBtn" hidden>Abmelden</button></div>
   </div>

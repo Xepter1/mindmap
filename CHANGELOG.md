@@ -2,6 +2,23 @@
 
 Versionsnummern folgen dem Schema `Major.Minor.Patch`. Ändert sich das Datenformat, steht es hier dabei.
 
+## 1.6.0 – 2026-12-17
+
+Datenformat bleibt 1. Zeichnungen sind die bekannten Elementtypen `shape`, `link` und `text` mit dem neuen optionalen Feld `sketch: true`. Dazu kommen optionale Stil-Felder: `stroke`, `fill`, `lw`, `line`, `rough`, `sharp`, `font` und `size` bei Formen, `lw`, `line`, `rough` und `bend` bei Pfeilen, `font` bei Texten. Ältere Versionen zeigen Zeichnungen im bisherigen glatten Stil.
+
+- Zeichen-Modus wie in Excalidraw: Oben in der Werkzeugleiste schaltest du zwischen den Mindmap-Werkzeugen und den Zeichen-Werkzeugen um. Jedes Board merkt sich auf dem Gerät, womit du zuletzt gearbeitet hast.
+- Werkzeuge: Rechteck (`R`), Raute (`D`), Ellipse (`O`), Pfeil (`A`), Linie (`L`), Stift (`P`), Text (`T`) und Bild (`B`). Wie in Excalidraw gehen auch die Zahlen `1` bis `9`.
+- Formen und Pfeile ziehst du in der gewünschten Größe auf. Mit `⇧` werden Formen quadratisch oder rund, und Pfeile rasten in 15°-Schritten ein. Mit `⌥` wächst eine Form aus der Mitte. Ein Klick setzt eine Form in normaler Größe.
+- Handgezeichneter Look: Linien sind leicht wackelig und doppelt gezogen, Füllungen schraffiert, Texte in Handschrift. Jede Zeichnung sieht auf allen Geräten gleich aus.
+- Pfeile haften an Formen, Texten, Bildern, Haftnotizen und Mindmap-Themen und wandern beim Verschieben mit. Ein Rahmen zeigt vorher, woran ein Pfeil hängen bleibt. Ziehst du den Punkt in der Mitte eines Pfeils zur Seite, wird er zum Bogen.
+- Stil-Leiste links, wie in Excalidraw: Strich- und Hintergrundfarbe, Füllung (schraffiert, kreuzschraffiert, voll), Strichstärke, Strichart (durchgezogen, gestrichelt, gepunktet), Linienführung (sauber bis sehr skizzenhaft), Ecken, Pfeilspitzen, Schrift und Schriftgröße. Sie gilt für die Auswahl und für alles, was du danach zeichnest. Auf dem Handy ist sie zuerst eingeklappt.
+- Im Zeichen-Modus schreibt ein Doppelklick auf die freie Fläche einen Text. Ein Doppelklick in eine Form schreibt in die Form hinein. Die Form wächst mit, wenn der Text länger wird.
+- Hohle Formen lassen sich nur an ihrer Linie anklicken, damit du darin weiter auswählen und zeichnen kannst. Ist eine hohle Form ausgewählt, ziehst du sie auch von innen. Die Größe änderst du an allen vier Ecken.
+- Wird eine Form gelöscht, bleibt ein Pfeil daran stehen, und sein Ende bleibt an der alten Stelle. `⌘ Z` holt beides zurück.
+- Im dunklen Look werden die Linienfarben heller angezeigt, damit sie sich vom Hintergrund abheben. Gespeichert bleibt die gewählte Farbe.
+- Der PNG-Export zeichnet alles so wie auf dem Bildschirm, mit Handschrift.
+- Behoben: In den Hinweisen an der Werkzeugleiste war der Buchstabe des Tastenkürzels kaum zu lesen.
+
 ## 1.5.0 – 2026-12-15
 
 Datenformat bleibt 1. Neu sind nur die optionalen Felder `anki` und `dim` an Mindmap-Themen, alte Boards funktionieren unverändert.

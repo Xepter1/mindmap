@@ -6,6 +6,7 @@
   --shadow:0 1px 2px rgba(20,24,33,.06),0 8px 24px rgba(20,24,33,.10);
   --font-ui:"Figtree",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   --font-display:"Bricolage Grotesque","Figtree",system-ui,-apple-system,sans-serif;
+  --font-hand:"Kalam","Segoe Print","Bradley Hand","Chalkboard SE","Comic Sans MS",cursive;
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
   --canvas:#13151A; --dot:#2C3039; --surface:#1D2027; --surface-2:#262A33; --ink:#E6E8ED; --muted:#99A1B0;
@@ -31,7 +32,8 @@ button{font:inherit;color:inherit}
   background-color:var(--canvas);background-image:radial-gradient(circle,var(--dot) 1.1px,transparent 1.4px)}
 #stage.panning,#stage.tool-hand{cursor:grab}
 #stage.panning.grabbing{cursor:grabbing}
-#stage.tool-node,#stage.tool-sticky,#stage.tool-text,#stage.tool-shape,#stage.tool-link,#stage.tool-pen,#stage.picking{cursor:crosshair}
+#stage.tool-node,#stage.tool-sticky,#stage.tool-text,#stage.tool-shape,#stage.tool-link,#stage.tool-pen,#stage.picking,
+#stage.tool-rect,#stage.tool-diamond,#stage.tool-ellipse,#stage.tool-arrow,#stage.tool-line{cursor:crosshair}
 #stage.drop-on{box-shadow:inset 0 0 0 3px var(--accent)}
 #world{position:absolute;left:0;top:0;transform-origin:0 0}
 #wires{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none}
@@ -95,6 +97,25 @@ button{font:inherit;color:inherit}
 .node.dim{opacity:.42;filter:grayscale(1)}
 .node.dim:hover,.node.dim.editing{opacity:.85}
 
+/* ---- drawings (Zeichen-Modus, since 1.6.0): handwriting, and only the drawn parts take clicks ---- */
+.sk{font-family:var(--font-hand)}
+.sk.fn{font-family:var(--font-ui)}
+.shape.sk{pointer-events:none;padding:10px 12px;font-weight:400;line-height:1.25;color:var(--ink)}
+.shape.sk.solid{color:var(--sticky-ink)}
+.shape.sk svg .hit{fill:none;stroke:transparent;stroke-width:14px;pointer-events:stroke;cursor:move}
+.shape.sk.filled svg .hit{pointer-events:all}
+.shape.sk .tx{max-height:none;overflow:visible}
+.shape.sk .tx:not(:empty),.shape.sk.editing .tx{pointer-events:auto}
+.shape.sk.filled:not(.solid) .tx{text-shadow:0 0 1px var(--canvas),0 0 2px var(--canvas),0 0 3px var(--canvas),0 0 4px var(--canvas)} /* readable over hatching */
+.shape.sk.k-ellipse .tx{max-width:80%}
+.shape.sk.k-diamond .tx{max-width:60%}
+.text.sk{line-height:1.3}
+.lk{pointer-events:none}
+.lk svg{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible}
+.lk .hit{fill:none;stroke:transparent;stroke-width:16px;pointer-events:stroke;cursor:pointer}
+.lk .lbl{font:400 18px/1.2 var(--font-hand);pointer-events:auto;padding:1px 6px}
+.lbl-edit.hand{font:400 18px var(--font-hand)}
+
 /* ---- overlay (screen space) ---- */
 .ov{position:absolute;pointer-events:none}
 .sel-box{border:1.5px solid var(--accent);border-radius:4px}
@@ -108,6 +129,11 @@ button{font:inherit;color:inherit}
   cursor:pointer;box-shadow:var(--shadow);border:none;padding:0}
 .h-plus svg{width:14px;height:14px}
 .h-end{width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:var(--accent);border:2px solid var(--surface);cursor:move}
+.h-mid{width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:var(--surface);border:2px solid var(--accent);cursor:grab}
+.h-mid:hover{background:var(--accent)}
+.h-nw,.h-se{cursor:nwse-resize}
+.h-ne,.h-sw{cursor:nesw-resize}
+.sel-box.bind{border-width:2px;border-radius:8px;box-shadow:0 0 0 4px var(--accent-soft)}
 .drop-line{height:3px;border-radius:2px;background:var(--accent)}
 .drag-hint{background:var(--ink);color:var(--canvas);font-size:12px;font-weight:600;padding:5px 9px;border-radius:7px;white-space:nowrap;box-shadow:var(--shadow)}
 
@@ -138,10 +164,38 @@ button{font:inherit;color:inherit}
 .tool:hover{background:var(--surface-2)}
 .tool.on,.btn.on{background:var(--accent-soft);color:var(--accent)}
 .tools .sep{width:auto;height:1px;margin:3px 6px}
+.tools{max-height:calc(100% - 24px);overflow-y:auto;scrollbar-width:none}
+/* the switch between mindmap and drawing tools; each mode shows only its own tools */
+.modes{display:flex;flex-direction:column;gap:2px;padding:2px;border-radius:10px;background:var(--surface-2)}
+.mode{width:36px;height:32px;border:none;border-radius:8px;background:transparent;color:var(--muted);display:grid;place-items:center;cursor:pointer}
+.mode svg{width:18px;height:18px}
+.mode:hover{color:var(--ink)}
+.mode.on{background:var(--surface);color:var(--accent);box-shadow:0 1px 2px rgba(20,24,33,.14)}
+.mode:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#tools[data-mode="draw"] [data-m="mindmap"],#tools:not([data-mode="draw"]) [data-m="draw"]{display:none}
+/* the style panel of the Zeichen-Modus, next to the tools */
+.stylep{left:calc(72px + env(safe-area-inset-left,0px));top:calc(64px + env(safe-area-inset-top,0px));width:222px;padding:5px 8px 10px;z-index:21;
+  max-height:calc(100% - 140px - env(safe-area-inset-top,0px));overflow-y:auto;overscroll-behavior:contain}
+.stylep.collapsed{width:auto;padding:4px}
+.st-head{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;border:none;background:none;padding:5px 4px 5px 6px;border-radius:7px;
+  cursor:pointer;font-size:11.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.st-head:hover{background:var(--surface-2);color:var(--ink)}
+.st-head svg{width:16px;height:16px;transition:transform .15s}
+.stylep.collapsed .st-head svg{transform:rotate(-90deg)}
+.st-sec{margin-top:7px}
+.st-h{font-size:12px;font-weight:500;color:var(--muted);margin:0 0 4px 3px}
+.st-row{display:flex;flex-wrap:wrap;gap:4px}
+.st-row .sw{margin:1px}
+.st-o{height:32px;min-width:38px;padding:0 6px;background:var(--surface-2);font-weight:600;font-size:13px}
+.st-o.on{box-shadow:inset 0 0 0 1.5px var(--accent)}
+.sw.none{background:var(--surface);position:relative;overflow:hidden}
+.sw.none::after{content:"";position:absolute;left:50%;top:-3px;bottom:-3px;width:1.5px;margin-left:-.75px;background:var(--danger);transform:rotate(45deg)}
+.st-aa{font-size:16px;font-weight:600;line-height:1}
+.st-aa.hand{font-family:var(--font-hand);font-weight:400;font-size:19px}
 .zoom{right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px));display:flex;align-items:center;gap:2px;padding:4px}
 .zoom .pct{min-width:54px;font-variant-numeric:tabular-nums;font-size:13px}
 .tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--canvas);font-size:12px;font-weight:500;padding:5px 8px;border-radius:6px;white-space:nowrap;z-index:40}
-.tip kbd{font-family:inherit;opacity:.65;margin-left:6px}
+.tip kbd{font-family:inherit;opacity:.65;margin-left:6px;background:none;border:none;color:inherit;padding:0}
 .ctxbar{display:flex;align-items:center;flex-wrap:wrap;gap:2px;padding:4px;z-index:25;width:max-content;max-width:calc(100vw - 24px)}
 .pickbar{left:50%;top:calc(64px + env(safe-area-inset-top,0px));transform:translateX(-50%);display:flex;align-items:center;gap:10px;
   padding:5px 5px 5px 14px;font-size:13.5px;font-weight:500;width:max-content;max-width:calc(100% - 24px);z-index:30}
@@ -166,6 +220,7 @@ button{font:inherit;color:inherit}
 .name-input{font:inherit;font-weight:600;font-size:14px;border:1.5px solid var(--accent);border-radius:7px;padding:5px 8px;width:220px;max-width:50vw;background:var(--surface);color:var(--ink);outline:none}
 .help{width:min(560px,calc(100vw - 32px));max-height:calc(100% - 120px);overflow:auto;left:50%;top:50%;transform:translate(-50%,-50%);padding:20px 22px;z-index:35}
 .help h2{font-family:var(--font-display);font-size:20px;margin:0 0 4px;letter-spacing:-.01em}
+.help h3{font-family:var(--font-display);font-size:16px;margin:20px 0 8px;letter-spacing:-.01em}
 .help p{margin:0 0 14px;color:var(--muted);font-size:13.5px;line-height:1.5}
 .help dl{display:grid;grid-template-columns:auto 1fr;gap:7px 16px;margin:0;font-size:13.5px}
 .help dt{white-space:nowrap}
@@ -189,8 +244,11 @@ kbd{font-family:var(--font-ui);font-size:12px;font-weight:600;background:var(--s
   .tools{top:auto;transform:none;bottom:calc(12px + env(safe-area-inset-bottom,0px))}
   .pickbar{top:calc(112px + env(safe-area-inset-top,0px))}
   .tool{width:36px;height:36px}
+  .mode{width:32px;height:30px}
+  .stylep{left:calc(66px + env(safe-area-inset-left,0px));top:calc(112px + env(safe-area-inset-top,0px));max-height:calc(100% - 124px - env(safe-area-inset-top,0px))}
 }
-@media (max-height:520px){.tool{width:34px;height:32px}}
+@media (max-height:520px){.tool{width:34px;height:32px}.mode{width:30px;height:28px}}
+@media (max-height:430px){.tool{height:27px}.mode{height:24px}.tools .sep{margin:2px 6px}}
 .help-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:18px;padding-top:12px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px}
 
 /* ---- notes: side panel on the right, bottom sheet on phones ---- */
